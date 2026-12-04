@@ -102,6 +102,12 @@ testigo PRECAL.), **K** otra vez (arranca), espera a que los calderines pasen de
 - Frenos por rueda: parado, el freno bloquea la rueda. El remolque frena con el camión y, suelto, queda frenado.
 - Suspensión neumática autonivelante: con cualquier carga el chasis queda a la altura elegida (la válvula tarda un par
   de segundos) y la rigidez crece con la presión, así el balanceo se siente igual vacío que cargado.
+  El remolque lleva su suspensión neumática conectada a la tractora y sube con ella.
+- Límites con la suspensión fuera de su altura de marcha: alta máx. 25 km/h, baja máx. 30 km/h. Si se pasa, la
+  válvula la devuelve sola a la altura normal (aviso en pantalla y "SUSP ▲/▼ máx N" en el cuadro).
+- Tramos que obligan a usarla: montículo de tierra y rocas (hay que subirla; si no, los bajos rozan con chispas,
+  ruido y daños, y el camión puede quedar varado) y puente bajo de gálibo 3,8 m (hay que bajarla; si no, la cabina
+  golpea el tablero). Los daños en los bajos se reparan en la gasolinera; por encima del 60 % pierden aceite.
 
 ## Sistemas
 - Calderines de aire (dos circuitos): se cargan con el motor; aviso por debajo de 5,5 bar y freno de muelle automático por debajo de 4,5.
@@ -142,6 +148,7 @@ Cada caja entregada da $40; las que se caen por el camino se pierden.
 - `scripts/main.gd` – nivel (terreno generado), zonas, cajas, dinero/combustible, HUD, cámara.
 - `scripts/truck.gd` – tractora: chasis `RigidBody2D` + ruedas con suspensión (`GrooveJoint2D` + `DampedSpringJoint2D`), motor con RPM, caja de cambios, reductora, 4x4/4x2 y suspensión regulable.
 - `scripts/trailer.gd` – remolque con bisagra y "pistón" (control PD) para la caja basculante, y compuerta trasera.
+- `scripts/obstacles.gd` – montículos y puentes bajos (grupos `obstacle` y `bridge`), roce, chispas y daños.
 - `scripts/util.gd` – ayudas para crear formas y cuerpos.
 - `scripts/truck_art.gd` – dibujo de las ruedas.
 - `scripts/engine_audio.gd` – sonido del motor sintetizado.

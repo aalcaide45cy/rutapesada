@@ -25,6 +25,7 @@ var sys: TruckSystems
 var env: WorldEnv
 var lights: TruckLights
 var wfx: WindshieldFx
+var obstacles: RoadObstacles
 var delivered := 0
 var lost := 0
 var cam: Camera2D
@@ -68,6 +69,12 @@ func _ready() -> void:
 	add_child(sys)
 	sys.setup(truck, env)
 	sys.message.connect(show_msg)
+	obstacles = RoadObstacles.new()
+	add_child(obstacles)
+	if flat_test:
+		obstacles.build(self, [], [])      # pista de pruebas sin obstáculos
+	else:
+		obstacles.build(self, [1060.0], [8040.0])
 	lights = TruckLights.new()
 	lights.build(truck.chassis, trailer.frame)
 	_build_hud()
@@ -558,6 +565,7 @@ func _physics_process(delta: float) -> void:
 		audio.speed_kmh = absf(truck.speed()) / TruckSystems.PX_PER_KMH
 		audio.gear_ratio = truck.ratio() if truck.clutch >= 1.0 else 0.0
 		audio.bump = truck.bump
+		audio.scrape = obstacles.scrape
 		audio.compressor = truck.compressor_on
 		audio.running = truck.engine_running
 		audio.cranking = truck.cranking
@@ -579,7 +587,9 @@ func _physics_process(delta: float) -> void:
 				truck.toggle_range()
 	else:
 		stuck_time = maxf(0.0, stuck_time - delta)
+	obstacles.update(delta)
 	trailer.set_dump(dump)
+	trailer.set_ride_lift(truck.susp_len - Truck.SUSP_DEFAULT, delta)
 	_update_crates(delta)
 	if test_log and Engine.get_physics_frames() % 60 == 0:
 		print("air=%.1f gear=%s rpm=%d susp=%.0f t=%.1f x=%.0f y=%.0f rot=%.0f v=%.0f bedtilt=%.1f crates=%d inbed=%d deliv=%d lost=%d state=%s low=%s cl=%.2f thr=%.2f pf=%.2f dmg=%d hold=%.1f sb=%s spin=%.1f/%.1f/%.1f st=%.2f ld=%.2f bo=%.2f c=%d/%d" % [truck.air_min(), truck.gear_name(), truck.rpm, truck.susp_len, sim_time, truck.chassis.global_position.x, truck.chassis.global_position.y, rad_to_deg(truck.chassis.rotation), truck.speed(), trailer.bed_tilt_deg(), crates.size(), crates_in_bed(), delivered, lost, ap_state, truck.low_range, truck.clutch, truck.throttle_pedal, truck.power_factor, int(sys.damage_total()), truck.hill_hold, truck.spring_brake, truck.wheels[0].angular_velocity, truck.wheels[1].angular_velocity, truck.spin_f, truck.shift_timer, truck.load_signal, truck.boost, truck.wheels[0].get_contact_count(), truck.wheels[1].get_contact_count()])
@@ -785,7 +795,12 @@ func _autopilot(delta: float) -> Array:
 				ap_state = "stop"; ap_timer = 0.0
 			else:
 				var v := truck.speed()
+				if not "--nosusp" in OS.get_cmdline_user_args():
+					truck.susp_target = obstacles.suggested_susp(truck.chassis.global_position.x + 160.0, trailer.frame.global_position.x - 140.0)
 				var vmax := 520.0 if hinge_x < PAD_ZONE.x - 900.0 else 220.0
+				var sl := truck.susp_speed_limit()
+				if sl > 0.0:
+					vmax = minf(vmax, sl * PX_PER_M / 3.6 - 20.0)
 				if v > vmax + 60.0:
 					return [0.0, true, false]
 				return [1.0 if v < vmax else 0.0, false, false]
@@ -801,7 +816,7 @@ func _autopilot(delta: float) -> Array:
 			if ap_timer > 3.0:
 				ap_state = "done"
 				if test_log:
-					print("AUTOPILOT FIN t=%.1f entregadas=%d perdidas=%d" % [sim_time, delivered, lost])
+					print("AUTOPILOT FIN t=%.1f entregadas=%d perdidas=%d bajos=%.0f%%" % [sim_time, delivered, lost, sys.dmg_chassis])
 					get_tree().quit()
 			return [0.0, true, false]
 	return [0.0, true, false]

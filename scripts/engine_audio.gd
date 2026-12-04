@@ -77,6 +77,7 @@ var retarder_on := false
 var speed_kmh := 0.0
 var gear_ratio := 0.0          # relación de la marcha engranada (0 = punto muerto / embrague abierto)
 var bump := 0.0                # 0..1 golpe de suspensión
+var scrape := 0.0              # 0..1 bajos rozando (chirrido metálico)
 var compressor := false
 var running := false
 var cranking := false
@@ -112,6 +113,8 @@ var _turbo_bp := Biquad.new()
 var _road := Biquad.new()
 var _wind := Biquad.new()
 var _thud := Biquad.new()
+var _scrape_bp := Biquad.new()
+var _scrape_lo := Biquad.new()
 var _comp_bp := Biquad.new()
 var _out_lp := Biquad.new()
 var _dc := Biquad.new()
@@ -146,6 +149,8 @@ func _init() -> void:
 	_rain_lp.lowpass(1800.0, 0.6)
 	_wind.bandpass(1400.0, 0.5)
 	_thud.bandpass(70.0, 2.0)
+	_scrape_bp.bandpass(3200.0, 1.3)
+	_scrape_lo.bandpass(420.0, 1.8)
 	_comp_bp.bandpass(110.0, 2.5)
 	_update_filters(600.0, 0.0)
 
@@ -311,6 +316,10 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 				_click = maxf(_click, 0.35 * _rattle)
 			_rattle *= 0.99975
 		var o := tanh(s * 1.1) * 0.9
+		# Bajos rozando: chirrido metálico con chasquidos
+		if scrape > 0.01:
+			var crack := 1.0 if _rng.randf() < 0.002 else 0.0
+			o += (_scrape_bp.process(noise) * 0.5 + _scrape_lo.process(noise) * 0.7 + crack * noise) * scrape * 0.35
 		# Freno de aire
 		if _hiss > 0.002:
 			o += _hiss_bp.process(noise) * _hiss * 0.45

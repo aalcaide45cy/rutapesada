@@ -56,6 +56,11 @@ const SUSP_RATE := 22.0              # px/s al subir o bajar
 const SUSP_STATIC := 11.0            # flecha estática: frecuencia propia ~1,5 Hz con cualquier carga
 const SUSP_ZETA := 0.32              # amortiguación (fracción de la crítica)
 const LEVEL_TAU := 2.2               # s: lo que tarda la válvula niveladora en corregir
+## Fuera de la altura de marcha no se puede ir rápido (como el ECAS real: si te pasas, vuelve a la altura normal)
+const SUSP_HIGH_FROM := 54.0         # px: por encima, "suspensión alta"
+const SUSP_LOW_FROM := 38.0          # px: por debajo, "suspensión baja"
+const SUSP_HIGH_KMH := 25.0
+const SUSP_LOW_KMH := 30.0
 
 var chassis: RigidBody2D
 var wheels: Array[RigidBody2D] = []
@@ -119,6 +124,7 @@ var susp_target := SUSP_DEFAULT
 
 signal shifted(gear_name: String)
 signal brake_released
+signal susp_limited(text: String)
 
 func build(pos: Vector2) -> void:
 	chassis = RigidBody2D.new()
@@ -446,6 +452,24 @@ func _update_air(brake: bool, delta: float) -> void:
 func set_suspension_input(dir: float, delta: float) -> void:
 	susp_target = clampf(susp_target + dir * SUSP_RATE * delta, SUSP_MIN, SUSP_MAX)
 
+## Velocidad máxima (km/h) permitida por la altura actual de la suspensión; 0 = sin límite.
+func susp_speed_limit() -> float:
+	if susp_len > SUSP_HIGH_FROM or susp_target > SUSP_HIGH_FROM:
+		return SUSP_HIGH_KMH
+	if susp_len < SUSP_LOW_FROM or susp_target < SUSP_LOW_FROM:
+		return SUSP_LOW_KMH
+	return 0.0
+
+## Si vas más rápido de lo que permite la altura pedida, la suspensión vuelve sola a la altura de marcha.
+func _susp_speed_guard(v: float) -> void:
+	var kmh := absf(v) * 3.6 / 40.0
+	if susp_target > SUSP_HIGH_FROM and kmh > SUSP_HIGH_KMH + 4.0:
+		susp_target = SUSP_HIGH_FROM - 0.5
+		susp_limited.emit("Suspensión alta solo hasta %d km/h: vuelve a la altura de marcha" % int(SUSP_HIGH_KMH))
+	elif susp_target < SUSP_LOW_FROM and kmh > SUSP_LOW_KMH + 4.0:
+		susp_target = SUSP_LOW_FROM + 0.5
+		susp_limited.emit("Suspensión baja solo hasta %d km/h: vuelve a la altura de marcha" % int(SUSP_LOW_KMH))
+
 func suspension_pct() -> float:
 	return (susp_len - SUSP_MIN) / (SUSP_MAX - SUSP_MIN)
 
@@ -458,8 +482,12 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 		stop_engine()
 	# Pedales: el pie tarda un poco en pisar y soltar (salidas y frenadas progresivas)
 	var throttle_in := maxf(input, 0.0) if engine_running else 0.0
-	if speed_cap > 0.0 and absf(v) > speed_cap:
-		throttle_in = minf(throttle_in, clampf((speed_cap + 15.0 - absf(v)) / 15.0, 0.0, 1.0))
+	var cap := speed_cap
+	var sl := susp_speed_limit() * 40.0 / 3.6
+	if sl > 0.0:
+		cap = sl if cap <= 0.0 else minf(cap, sl)
+	if cap > 0.0 and absf(v) > cap:
+		throttle_in = minf(throttle_in, clampf((cap + 15.0 - absf(v)) / 15.0, 0.0, 1.0))
 	throttle_pedal = move_toward(throttle_pedal, throttle_in, (2.5 if throttle_in > throttle_pedal else 5.0) * delta)
 	brake_pedal = move_toward(brake_pedal, 1.0 if brake else 0.0, (1.6 if brake else 5.0) * delta)
 	var throttle := throttle_pedal * power_factor
@@ -621,6 +649,7 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 	_prev_v = v
 
 	_auto_shift(v, throttle, delta)
+	_susp_speed_guard(v)
 	_update_suspension(delta)
 
 	if braking and not brake:

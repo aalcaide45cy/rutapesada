@@ -408,6 +408,9 @@ func _display(r: Rect2, powered: bool) -> void:
 	if sys.cruise_on:
 		cr = "CRUCERO %d" % int(sys.cruise_kmh)
 		cr_col = GRN
+	elif truck.susp_speed_limit() > 0.0:
+		cr = "SUSP %s  máx %d" % ["▲" if truck.susp_target > Truck.SUSP_HIGH_FROM or truck.susp_len > Truck.SUSP_HIGH_FROM else "▼", int(truck.susp_speed_limit())]
+		cr_col = AMB
 	elif sys.limiter_on:
 		cr = "LIM %d" % int(TruckSystems.LIMITER_KMH)
 	_text_l(Vector2(x0 + 86, y0 + 87), cr, 11, cr_col, HudTheme.FONT_SEMI)
@@ -441,6 +444,8 @@ func _display(r: Rect2, powered: bool) -> void:
 	var warn := ""
 	if truck.brake_temp > 300.0:
 		warn = "FRENOS %d °C" % int(truck.brake_temp)
+	elif sys.dmg_chassis > 25.0:
+		warn = "BAJOS DAÑADOS %d %%" % int(sys.dmg_chassis)
 	elif sys.damage_total() > 5.0:
 		warn = "AVERÍAS %d %%" % int(sys.damage_total())
 	if warn != "":
