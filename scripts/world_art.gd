@@ -64,20 +64,23 @@ static func build_background(main: Node2D) -> void:
 	sky_layer.follow_viewport_enabled = false
 	main.add_child(sky_layer)
 	var day := _sky_rect(sky_layer, tex("sky.jpg"))
+	var storm := _sky_rect(sky_layer, tex("sky_rain.jpg"))
 	var night := _sky_rect(sky_layer, tex("sky_night.jpg"))
 	var tint := SkyTint.new()
 	tint.day = day
+	tint.storm = storm
 	tint.night = night
+	tint.main = main
 	sky_layer.add_child(tint)
 	# Montañas lejanas y colinas con bosque (se repiten en horizontal)
-	_clouds(main)
+	tint.clouds = _clouds(main)
 	_parallax(main, tex("mtn.png"), 1.079, Vector2(0.12, 0.35), 110.0, -20)
 	_parallax(main, tex("far.png"), 0.55, Vector2(0.22, 0.45), 240.0, -19)
 	_parallax(main, tex("hills.png"), 0.93, Vector2(0.35, 0.6), 300.0, -18)
 	_parallax(main, tex("forest.png"), 0.62, Vector2(0.55, 0.75), 395.0, -16)
 
 ## Nubes sueltas que se desplazan despacio (detrás de las montañas).
-static func _clouds(main: Node2D) -> void:
+static func _clouds(main: Node2D) -> Node2D:
 	var t := tex("clouds.png")
 	var p := Parallax2D.new()
 	p.scroll_scale = Vector2(0.06, 0.2)
@@ -97,6 +100,7 @@ static func _clouds(main: Node2D) -> void:
 		s.position = Vector2(x, rng.randf_range(-120.0, 160.0))
 		s.modulate = Color(1, 1, 1, rng.randf_range(0.75, 0.95))
 		x += w + rng.randf_range(250.0, 650.0)
+	return p
 
 static func _sky_rect(layer: CanvasLayer, t: Texture2D) -> TextureRect:
 	var r := TextureRect.new()
@@ -113,12 +117,25 @@ static func _sky_rect(layer: CanvasLayer, t: Texture2D) -> TextureRect:
 class SkyTint extends Node:
 	const DAY := Color(0.56, 0.76, 0.93)
 	var day: TextureRect
+	var storm: TextureRect
 	var night: TextureRect
+	var main: Node
+	var clouds: Node2D
 	func _process(_delta: float) -> void:
 		var c := RenderingServer.get_default_clear_color()
 		var lum := clampf((c.r + c.g + c.b) / (DAY.r + DAY.g + DAY.b), 0.0, 1.0)
-		day.modulate = Color(clampf(c.r / DAY.r, 0.0, 1.3), clampf(c.g / DAY.g, 0.0, 1.3), clampf(c.b / DAY.b, 0.0, 1.3), smoothstep(0.15, 0.6, lum))
-		night.modulate = Color(1, 1, 1, 1.0 - day.modulate.a)
+		var tint := Color(clampf(c.r / DAY.r, 0.0, 1.3), clampf(c.g / DAY.g, 0.0, 1.3), clampf(c.b / DAY.b, 0.0, 1.3))
+		var day_a := smoothstep(0.15, 0.6, lum)
+		day.modulate = Color(tint, day_a)
+		# Cielo de tormenta encima del de día cuando llueve (WorldEnv.rain 0..1)
+		var rain := 0.0
+		var env = main.get("env") if main else null
+		if env:
+			rain = env.rain
+		storm.modulate = Color(Color.WHITE.lerp(tint, 0.5), clampf(rain * 1.2, 0.0, 1.0) * day_a)
+		night.modulate = Color(1, 1, 1, 1.0 - day_a)
+		if clouds:
+			clouds.modulate.a = (1.0 - clampf(rain * 1.5, 0.0, 1.0)) * day_a
 
 static func _parallax(main: Node2D, t: Texture2D, k: float, scroll: Vector2, top_y: float, z: int) -> void:
 	var p := Parallax2D.new()
