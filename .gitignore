@@ -1,2 +1,5 @@
 .godot/
 *.import
+!fonts/*.import
+!art/*.import
+!art/themes/*.import

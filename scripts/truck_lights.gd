@@ -5,18 +5,18 @@ extends RefCounted
 ## Las del remolque solo se encienden si está enganchado (conexión eléctrica).
 
 const TRUCK := {
-	"head": Vector2(159, -50),
-	"front_ind": Vector2(157, -20),
-	"markers": [Vector2(26, -122), Vector2(49, -124), Vector2(72, -124)],
-	"rear_ind": Vector2(-124, 8),
-	"reverse": Vector2(-124, 14),
-	"beacon": Vector2(49, -130),
+	"head": Vector2(140, 1),
+	"front_ind": Vector2(133, 11),
+	"markers": [Vector2(49, -57), Vector2(56, -58), Vector2(62, -57)],
+	"rear_ind": Vector2(-104, 27),
+	"reverse": Vector2(-110, 20),
+	"beacon": Vector2(-7, -84),
 }
 const TRAILER := {
-	"rear_red": Vector2(-133, -10),
-	"rear_ind": Vector2(-133, 2),
-	"reverse": Vector2(-133, 9),
-	"markers": [Vector2(-110, 6), Vector2(-50, 6), Vector2(10, 6), Vector2(70, 6), Vector2(125, 6)],
+	"rear_red": Vector2(-122, 18),
+	"rear_ind": Vector2(-122, 24),
+	"reverse": Vector2(-122, 29),
+	"markers": [Vector2(-72, 15), Vector2(-13, 15), Vector2(47, 15), Vector2(100, 15)],
 }
 const AMBER := Color(1.0, 0.62, 0.1)
 const RED := Color(1.0, 0.12, 0.08)
@@ -45,7 +45,7 @@ func _radial() -> GradientTexture2D:
 	return _tex
 
 func _lamp(body: Node2D, key: String, pos: Vector2, size: Vector2, glow_col: Color, glow_scale := 0.6) -> void:
-	var p := Util.add_poly(body, Util.rect_points(size, pos), glow_col.darkened(0.6), 4)
+	var p := Util.add_poly(body, Util.rect_points(size, pos), _off_color(key, glow_col), 4)
 	if not lamps.has(key):
 		lamps[key] = []
 		glows[key] = []
@@ -59,14 +59,25 @@ func _lamp(body: Node2D, key: String, pos: Vector2, size: Vector2, glow_col: Col
 	body.add_child(l)
 	glows[key].append(l)
 
-func build(chassis: RigidBody2D, trailer_frame: RigidBody2D) -> void:
-	_lamp(chassis, "head", TRUCK.head, Vector2(6, 9), WHITE, 0.5)
-	_lamp(chassis, "front_ind", TRUCK.front_ind, Vector2(5, 6), AMBER, 0.45)
-	for m in TRUCK.markers:
+var TRUCK_POS := TRUCK
+## Camiones de la flota: el dibujo ya trae sus pilotos, así que apagadas las lámparas no se ven
+## (solo se encienden encima). Si no, quedan cuadros marrones flotando sobre la cabina.
+var hide_off := false
+
+func _off_color(key: String, c: Color) -> Color:
+	return Color(c, 0.0) if hide_off and not key.begins_with("t_") else c.darkened(0.6)
+
+func build(chassis: RigidBody2D, trailer_frame: RigidBody2D, truck_pos: Dictionary = {}) -> void:
+	if not truck_pos.is_empty():
+		TRUCK_POS = truck_pos
+		hide_off = true
+	_lamp(chassis, "head", TRUCK_POS.head, Vector2(6, 9), WHITE, 0.5)
+	_lamp(chassis, "front_ind", TRUCK_POS.front_ind, Vector2(5, 6), AMBER, 0.45)
+	for m in TRUCK_POS.markers:
 		_lamp(chassis, "marker_cab", m, Vector2(6, 4), AMBER, 0.25)
-	_lamp(chassis, "rear_ind", TRUCK.rear_ind, Vector2(6, 5), AMBER, 0.45)
-	_lamp(chassis, "reverse", TRUCK.reverse, Vector2(6, 5), WHITE, 0.6)
-	_lamp(chassis, "beacon", TRUCK.beacon, Vector2(12, 8), AMBER, 0.2)
+	_lamp(chassis, "rear_ind", TRUCK_POS.rear_ind, Vector2(6, 5), AMBER, 0.45)
+	_lamp(chassis, "reverse", TRUCK_POS.reverse, Vector2(6, 5), WHITE, 0.6)
+	_lamp(chassis, "beacon", TRUCK_POS.beacon, Vector2(12, 8), AMBER, 0.2)
 	_lamp(trailer_frame, "t_rear_red", TRAILER.rear_red, Vector2(6, 7), RED, 0.5)
 	_lamp(trailer_frame, "t_rear_ind", TRAILER.rear_ind, Vector2(6, 5), AMBER, 0.45)
 	_lamp(trailer_frame, "t_reverse", TRAILER.reverse, Vector2(6, 5), WHITE, 0.6)
@@ -75,21 +86,21 @@ func build(chassis: RigidBody2D, trailer_frame: RigidBody2D) -> void:
 	# Haz de los faros (cruce y largas)
 	beam = PointLight2D.new()
 	beam.texture = _radial()
-	beam.position = TRUCK.head + Vector2(230, 40)
+	beam.position = TRUCK_POS.head + Vector2(230, 40)
 	beam.scale = Vector2(3.6, 1.1)
 	beam.color = Color(1.0, 0.96, 0.85)
 	beam.energy = 0.0
 	chassis.add_child(beam)
 	beam_far = PointLight2D.new()
 	beam_far.texture = _radial()
-	beam_far.position = TRUCK.head + Vector2(520, 10)
+	beam_far.position = TRUCK_POS.head + Vector2(520, 10)
 	beam_far.scale = Vector2(6.5, 1.6)
 	beam_far.color = Color(0.95, 0.97, 1.0)
 	beam_far.energy = 0.0
 	chassis.add_child(beam_far)
 	beacon_light = PointLight2D.new()
 	beacon_light.texture = _radial()
-	beacon_light.position = TRUCK.beacon
+	beacon_light.position = TRUCK_POS.beacon
 	beacon_light.texture_scale = 2.6
 	beacon_light.color = AMBER
 	beacon_light.energy = 0.0
@@ -99,7 +110,7 @@ func _lamp_set(key: String, on: bool, energy := 1.0) -> void:
 	if not lamps.has(key):
 		return
 	for p in lamps[key]:
-		p.color = glows[key][0].color if on else glows[key][0].color.darkened(0.6)
+		p.color = glows[key][0].color if on else _off_color(key, glows[key][0].color)
 	for l in glows[key]:
 		l.energy = energy if on else 0.0
 

@@ -34,7 +34,13 @@ var volts := 0.0
 var fuel := 160.0
 var adblue := 30.0
 var fuel_rate := 0.0                  # L/s
+var fuel_max := FUEL_MAX               # depósito del camión (lo pone main.gd según la ficha)
+var fuel_mult := 1.0                   # consumo relativo del camión y la dificultad
+var damage_mult := 1.0                 # resistencia del camión, mejoras de chasis y dificultad
+var limiter_kmh := LIMITER_KMH
 var consumption_l100 := 0.0
+
+var odo_km := 284516.0                # cuentakilómetros (el camión no es nuevo)
 
 # ---- Tacógrafo (minutos de juego)
 var drive_min := 0.0
@@ -52,6 +58,7 @@ var dmg_engine := 0.0
 var dmg_clutch := 0.0
 var dmg_brakes := 0.0
 var dmg_diff := 0.0
+var dmg_chassis := 0.0                # bajos y carrocería (roces, golpes con puentes)
 
 # ---- Luces y accesorios
 var lights_mode := 0                  # 0 apagadas, 1 posición/gálibo, 2 cruce
@@ -142,7 +149,7 @@ func toggle_diff() -> void:
 	message.emit("Bloqueo de diferencial " + ("ACTIVADO (no pases de 30 km/h)" if truck.diff_lock else "desactivado"))
 
 func cycle_suspension_preset() -> void:
-	var presets := [Truck.SUSP_MIN + 2.0, Truck.SUSP_DEFAULT, Truck.SUSP_MAX - 2.0]
+	var presets := [truck.susp_min + 2.0, clampf(Truck.SUSP_DEFAULT, truck.susp_min, truck.susp_max), truck.susp_max - 2.0]
 	var names := ["baja (carga en muelle)", "normal", "alta (pistas)"]
 	var idx := 0
 	var best := 1e9
@@ -160,7 +167,7 @@ func cycle_wipers() -> void:
 	message.emit(["Limpiaparabrisas parado", "Limpiaparabrisas intermitente", "Limpiaparabrisas rápido"][wipers])
 
 func damage_total() -> float:
-	return dmg_engine + dmg_clutch + dmg_brakes + dmg_diff
+	return dmg_engine + dmg_clutch + dmg_brakes + dmg_diff + dmg_chassis
 
 func repair_cost() -> int:
 	return int(ceil(damage_total() * 3.0))
@@ -170,6 +177,7 @@ func repair_all() -> void:
 	dmg_clutch = 0.0
 	dmg_brakes = 0.0
 	dmg_diff = 0.0
+	dmg_chassis = 0.0
 
 # ---------------------------------------------------------------- simulación
 ## Devuelve el acelerador final (el crucero puede acelerar por ti).
@@ -207,6 +215,7 @@ func update(delta: float, throttle_in: float, brake_in: bool) -> float:
 	if running:
 		oil_bar = 1.2 + 3.4 * clampf((truck.rpm - 600.0) / 1900.0, 0.0, 1.0)
 		oil_bar -= maxf(0.0, coolant - 100.0) * 0.06 + dmg_engine * 0.015
+		oil_bar -= maxf(0.0, dmg_chassis - 60.0) * 0.04     # cárter tocado: pierde aceite
 		oil_bar = maxf(0.2, oil_bar)
 	else:
 		oil_bar = move_toward(oil_bar, 0.0, 3.0 * delta)
@@ -228,10 +237,12 @@ func update(delta: float, throttle_in: float, brake_in: bool) -> float:
 	# Combustible y AdBlue
 	fuel_rate = (0.0012 + 0.011 * truck.engine_load * truck.rpm / 1800.0 + 0.0015 * truck.rpm / 1800.0) if running else 0.0
 	# El consumo mostrado es realista; el depósito baja x FUEL_GAME_MULT porque el mapa es corto
-	fuel = maxf(0.0, fuel - fuel_rate * FUEL_GAME_MULT * delta)
-	adblue = maxf(0.0, adblue - fuel_rate * FUEL_GAME_MULT * 0.05 * delta)
+	fuel = maxf(0.0, fuel - fuel_rate * FUEL_GAME_MULT * fuel_mult * delta)
+	adblue = maxf(0.0, adblue - fuel_rate * FUEL_GAME_MULT * fuel_mult * 0.05 * delta)
 	consumption_l100 = lerpf(consumption_l100, (fuel_rate / maxf(kmh / 3600.0, 0.001) * 100.0) if kmh > 3.0 else 0.0, clampf(delta * 2.0, 0.0, 1.0))
 	consumption_l100 = minf(consumption_l100, 199.0)
+
+	odo_km += kmh * delta / 3600.0
 
 	# Tacógrafo
 	if running and kmh > 2.0:
@@ -251,14 +262,14 @@ func update(delta: float, throttle_in: float, brake_in: bool) -> float:
 
 	# Averías por maltrato
 	if coolant > 112.0:
-		dmg_engine = minf(100.0, dmg_engine + delta * 1.5)
+		dmg_engine = minf(100.0, dmg_engine + delta * damage_mult * 1.5)
 	if running and oil_bar < 0.8:
-		dmg_engine = minf(100.0, dmg_engine + delta * 2.0)
-	dmg_clutch = minf(100.0, dmg_clutch + truck.clutch_slip * delta * 1.5)
+		dmg_engine = minf(100.0, dmg_engine + delta * damage_mult * 2.0)
+	dmg_clutch = minf(100.0, dmg_clutch + truck.clutch_slip * delta * damage_mult * 1.5)
 	if truck.brake_temp > 450.0:
-		dmg_brakes = minf(100.0, dmg_brakes + delta * 2.0)
+		dmg_brakes = minf(100.0, dmg_brakes + delta * damage_mult * 2.0)
 	if truck.diff_lock and kmh > 35.0:
-		dmg_diff = minf(100.0, dmg_diff + delta * 2.5)
+		dmg_diff = minf(100.0, dmg_diff + delta * damage_mult * 2.5)
 
 	# Potencia disponible
 	var pf := 1.0 - dmg_engine * 0.006
@@ -272,7 +283,7 @@ func update(delta: float, throttle_in: float, brake_in: bool) -> float:
 	truck.brake_wear = 1.0 - dmg_brakes * 0.005
 
 	# Limitador y crucero
-	truck.speed_cap = LIMITER_KMH * PX_PER_KMH if limiter_on else 0.0
+	truck.speed_cap = limiter_kmh * PX_PER_KMH if limiter_on else 0.0
 	var throttle := throttle_in
 	if cruise_on:
 		if brake_in or throttle_in < 0.0 or not running:

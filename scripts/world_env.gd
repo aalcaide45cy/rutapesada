@@ -49,11 +49,40 @@ func setup(camera: Camera2D) -> void:
 			rain = 1.0
 			_weather_timer = 9999.0
 
+## Probabilidad de que empiece a llover en cada cambio de tiempo (la pone el mapa).
+var rain_chance := 0.35
+## Mapa de nieve: en vez de lluvia cae nieve (copos lentos) y el suelo no se moja.
+var snow := false
+
+func set_snow() -> void:
+	snow = true
+	rain_chance = 0.6
+	var img := Image.create(6, 6, false, Image.FORMAT_RGBA8)
+	for y in 6:
+		for x in 6:
+			var d := Vector2(x - 2.5, y - 2.5).length()
+			img.set_pixel(x, y, Color(1, 1, 1, clampf(1.0 - d / 3.0, 0.0, 1.0) * 0.9))
+	rain_fx.texture = ImageTexture.create_from_image(img)
+	rain_fx.particle_flag_align_y = false
+	rain_fx.amount = 900
+	rain_fx.lifetime = 6.0
+	rain_fx.direction = Vector2(-0.35, 1)
+	rain_fx.spread = 25
+	rain_fx.initial_velocity_min = 140
+	rain_fx.initial_velocity_max = 260
+	rain_fx.scale_amount_min = 0.6
+	rain_fx.scale_amount_max = 1.6
+	rain_fx.emission_rect_extents = Vector2(1800, 10)
+	rain_target = 0.6
+	rain = 0.6
+
 func time_text() -> String:
 	var m := int(clock_min) % 1440
 	return "%02d:%02d" % [m / 60, m % 60]
 
 func ambient_c() -> float:
+	if snow:
+		return lerpf(-9.0, -2.0, daylight) - rain * 2.0
 	return lerpf(10.0, 24.0, daylight) - rain * 4.0
 
 func is_dark() -> bool:
@@ -83,11 +112,11 @@ func _process(delta: float) -> void:
 	_weather_timer -= delta
 	if _weather_timer <= 0.0:
 		_weather_timer = _rng.randf_range(90.0, 200.0)
-		rain_target = _rng.randf_range(0.4, 1.0) if _rng.randf() < 0.35 else 0.0
+		rain_target = _rng.randf_range(0.4, 1.0) if _rng.randf() < rain_chance else (0.15 if snow else 0.0)
 	rain = move_toward(rain, rain_target, delta * 0.08)
-	wetness = move_toward(wetness, 1.0 if rain > 0.15 else 0.0, delta * (0.2 if rain > 0.15 else 0.01))
+	wetness = 0.0 if snow else move_toward(wetness, 1.0 if rain > 0.15 else 0.0, delta * (0.2 if rain > 0.15 else 0.01))
 	rain_fx.emitting = rain > 0.05
-	rain_fx.speed_scale = 0.8 + 0.4 * rain
+	rain_fx.speed_scale = 1.0 if snow else 0.8 + 0.4 * rain
 	rain_fx.modulate.a = clampf(rain * 1.4, 0.0, 1.0)
 	if cam:
 		rain_fx.global_position = cam.global_position + Vector2(200, -900)
