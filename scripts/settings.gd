@@ -7,21 +7,39 @@ const PATH := "user://ajustes.cfg"
 
 ## [acción, descripción, teclas por defecto]
 const ACTIONS := [
+	["ignition", "Contacto / arrancar / parar motor", [KEY_K]],
 	["accelerate", "Acelerar", [KEY_D, KEY_RIGHT]],
-	["reverse", "Marcha atrás / frenar", [KEY_A, KEY_LEFT]],
+	["reverse", "Freno (también)", [KEY_A, KEY_LEFT]],
 	["brake", "Freno de servicio", [KEY_S, KEY_DOWN]],
 	["handbrake", "Freno de mano", [KEY_SPACE]],
-	["shift_up", "Subir marcha (manual)", [KEY_Q]],
-	["shift_down", "Bajar marcha (manual)", [KEY_Z]],
+	["retarder", "Freno motor / retarder (0-3)", [KEY_V]],
+	["shift_up", "Subir marcha · selector N→D", [KEY_Q]],
+	["shift_down", "Bajar marcha · selector D→N→R", [KEY_Z]],
+	["neutral", "Punto muerto", [KEY_N]],
 	["toggle_auto", "Cambio automático / manual", [KEY_M]],
 	["toggle_awd", "Tracción 4x4 / 4x2", [KEY_4]],
+	["diff_lock", "Bloqueo de diferencial", [KEY_5]],
 	["toggle_range", "Reductora (parado)", [KEY_G]],
+	["cruise", "Control de crucero", [KEY_C]],
+	["cruise_up", "Crucero +5 km/h", [KEY_EQUAL]],
+	["cruise_down", "Crucero −5 km/h", [KEY_MINUS]],
+	["limiter", "Limitador 90 km/h", [KEY_9]],
 	["susp_up", "Subir suspensión (mantener)", [KEY_U]],
 	["susp_down", "Bajar suspensión (mantener)", [KEY_J]],
+	["susp_preset", "Suspensión baja / normal / alta", [KEY_I]],
+	["lights", "Luces: posición → cruce → apagar", [KEY_O]],
+	["high_beam", "Luces largas", [KEY_B]],
+	["ind_left", "Intermitente izquierdo", [KEY_COMMA]],
+	["ind_right", "Intermitente derecho", [KEY_PERIOD]],
+	["hazards", "Luces de emergencia", [KEY_X]],
+	["beacon", "Rotativo", [KEY_7]],
+	["horn", "Claxon (mantener)", [KEY_Y]],
+	["air_horn", "Bocina de aire (mantener)", [KEY_P]],
+	["wipers", "Limpiaparabrisas", [KEY_W]],
 	["hitch", "Enganchar / soltar remolque", [KEY_H]],
 	["load", "Cargar cajas", [KEY_L]],
 	["dump", "Bascular (mantener)", [KEY_E]],
-	["refuel", "Repostar", [KEY_F]],
+	["refuel", "Repostar / reparar (gasolinera)", [KEY_F]],
 	["flip", "Enderezar camión", [KEY_T]],
 	["reset", "Reiniciar", [KEY_R]],
 	["legend", "Mostrar / ocultar leyenda", [KEY_F1]],
@@ -30,9 +48,11 @@ const ACTIONS := [
 
 ## Grupos para la leyenda en pantalla
 const GROUPS := [
-	["CONDUCCIÓN", ["accelerate", "reverse", "brake", "handbrake"]],
-	["CAMBIO Y TRACCIÓN", ["shift_up", "shift_down", "toggle_auto", "toggle_awd", "toggle_range"]],
-	["SUSPENSIÓN NEUMÁTICA", ["susp_up", "susp_down"]],
+	["MOTOR Y CONDUCCIÓN", ["ignition", "accelerate", "brake", "reverse", "handbrake", "retarder"]],
+	["CAMBIO Y TRACCIÓN", ["shift_up", "shift_down", "neutral", "toggle_auto", "toggle_awd", "diff_lock", "toggle_range"]],
+	["CRUCERO", ["cruise", "cruise_up", "cruise_down", "limiter"]],
+	["SUSPENSIÓN NEUMÁTICA", ["susp_up", "susp_down", "susp_preset"]],
+	["LUCES Y ACCESORIOS", ["lights", "high_beam", "ind_left", "ind_right", "hazards", "beacon", "horn", "air_horn", "wipers"]],
 	["REMOLQUE Y CARGA", ["hitch", "load", "dump", "refuel"]],
 	["OTROS", ["flip", "reset", "legend", "menu"]],
 ]
@@ -72,6 +92,10 @@ static func key_name(code: int) -> String:
 		KEY_SHIFT: return "Mayús"
 		KEY_CTRL: return "Ctrl"
 		KEY_ENTER: return "Intro"
+		KEY_COMMA: return ","
+		KEY_PERIOD: return "."
+		KEY_MINUS: return "-"
+		KEY_EQUAL: return "+"
 	return OS.get_keycode_string(code)
 
 static func _set_keys(action: String, keys: Array) -> void:
@@ -111,6 +135,8 @@ static func load_all() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(PATH) == OK:
 		for a in ACTIONS:
+			if cfg.get_value("version", "teclas", 1) < 2:
+				break                      # teclas de una versión antigua: se usan las nuevas por defecto
 			var ks = cfg.get_value("teclas", a[0], null)
 			if ks is Array and ks.size() > 0:
 				_set_keys(a[0], ks)
@@ -134,6 +160,7 @@ static func save() -> void:
 	cfg.set_value("control", "freno_mano_alterna", handbrake_toggle)
 	cfg.set_value("control", "leyenda", show_legend)
 	cfg.set_value("audio", "volumen", volume)
+	cfg.set_value("version", "teclas", 2)
 	cfg.set_value("video", "zoom", zoom)
 	cfg.set_value("video", "auto_resolucion_v2", true)
 	cfg.save(PATH)

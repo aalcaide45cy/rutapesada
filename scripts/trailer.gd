@@ -3,7 +3,7 @@ extends Node2D
 ## Remolque con caja basculante: la caja (bed) gira sobre una bisagra trasera
 ## movida por el motor del PinJoint2D (como un pistón hidráulico).
 
-const HITCH_LOCAL := Vector2(166, -6)
+const HITCH_LOCAL := Vector2(166, -24)   # pivote (a la altura de la quinta rueda del camión)
 const BED_HINGE := Vector2(-131, -8)
 const BED_LEN := 252.0
 const TIP_ANGLE := 58.0  # grados
@@ -17,6 +17,11 @@ var bed: RigidBody2D
 var bed_area: Area2D
 var bed_joint: PinJoint2D
 var tailgate: CollisionShape2D
+var leg_shape: CollisionShape2D
+var springs: Array[DampedSpringJoint2D] = []
+var spring_anchors: Array[Vector2] = []
+var leg_vis: Polygon2D
+var leg_vis_up: Polygon2D
 var tailgate_vis: Polygon2D
 
 func build(pos: Vector2) -> void:
@@ -31,8 +36,11 @@ func build(pos: Vector2) -> void:
 	add_child(frame)
 	Util.add_box(frame, Vector2(262, 16), Vector2.ZERO, Color(0.22, 0.22, 0.25))
 	Util.add_box(frame, Vector2(44, 8), Vector2(146, -4), Color(0.22, 0.22, 0.25))  # lanza
-	# Pata de apoyo (para cuando se desengancha)
-	Util.add_poly(frame, Util.rect_points(Vector2(8, 26), Vector2(110, 20)), Color(0.4, 0.4, 0.42))
+	# Patas de apoyo: con el remolque suelto bajan y lo dejan a la altura del enganche
+	leg_shape = Util.add_box(frame, Vector2(10, 36), Vector2(110, 32), Color(0.4, 0.4, 0.42), false)
+	leg_vis = Util.add_poly(frame, Util.rect_points(Vector2(8, 36), Vector2(110, 32)), Color(0.4, 0.4, 0.42))
+	leg_vis_up = Util.add_poly(frame, Util.rect_points(Vector2(8, 14), Vector2(110, 15)), Color(0.4, 0.4, 0.42))
+	set_legs(false)
 
 	for wx in [-82.0, -32.0]:
 		var w := TruckArt.make_wheel(22, 0.5)
@@ -57,6 +65,8 @@ func build(pos: Vector2) -> void:
 		add_child(s)
 		s.node_a = frame.get_path()
 		s.node_b = w.get_path()
+		springs.append(s)
+		spring_anchors.append(frame.to_local(s.global_position))
 	# Guardabarros y luces del remolque
 	var arch := PackedVector2Array()
 	for i in 13:
@@ -102,6 +112,19 @@ func build(pos: Vector2) -> void:
 func apply_brake(b: float, delta: float) -> void:
 	for w in wheels:
 		Truck.apply_wheel_brake(w, b, delta)
+
+## Peso que cargan los ejes del remolque (toneladas "de juego").
+func axle_load() -> float:
+	var total := 0.0
+	for i in springs.size():
+		var length := frame.to_global(spring_anchors[i]).distance_to(wheels[i].global_position)
+		total += maxf(0.0, springs[i].stiffness * (springs[i].rest_length - length))
+	return total / 980.0 * Truck.TONS_PER_MASS
+
+func set_legs(down: bool) -> void:
+	leg_shape.set_deferred("disabled", not down)
+	leg_vis.visible = down
+	leg_vis_up.visible = not down
 
 func bodies() -> Array[RigidBody2D]:
 	var arr: Array[RigidBody2D] = [frame, bed]

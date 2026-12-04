@@ -10,17 +10,21 @@ const FUEL_ZONE := Vector2(480, 820)      # surtidor
 const PAD_ZONE := Vector2(8250, 8950)     # zona de descarga
 const PAY_PER_CRATE := 40
 const CRATES_PER_LOAD := 6
-const FUEL_MAX := 100.0
-const FUEL_PRICE := 0.5                   # $ por litro
+const FUEL_PRICE := 0.3                   # $ por litro de gasóleo
+const ADBLUE_PRICE := 0.6                 # $ por litro de AdBlue
 
 static var money := 100                   # se conserva al reiniciar (R)
 
 var truck: Truck
 var trailer: Trailer
 var hitch_joint: PinJoint2D
+var coupling := false
 var pad_area: Area2D
 var crates: Array[RigidBody2D] = []
-var fuel := FUEL_MAX
+var sys: TruckSystems
+var env: WorldEnv
+var lights: TruckLights
+var wfx: WindshieldFx
 var delivered := 0
 var lost := 0
 var cam: Camera2D
@@ -28,8 +32,9 @@ var hud: Label
 var dash: Dashboard
 var legend_panel: PanelContainer
 var legend_label: Label
+var legend_label2: Label
 var audio: EngineAudio
-var handbrake := false
+var handbrake := true                     # el camión empieza aparcado
 var menu: OptionsMenu
 var msg: Label
 var msg_time := 0.0
@@ -52,8 +57,28 @@ func _ready() -> void:
 	_build_terrain()
 	_build_zones()
 	_spawn_vehicle(Vector2(320, GROUND_Y - 66))
+	env = WorldEnv.new()
+	add_child(env)
+	env.setup(cam)
+	sys = TruckSystems.new()
+	add_child(sys)
+	sys.setup(truck, env)
+	sys.message.connect(show_msg)
+	lights = TruckLights.new()
+	lights.build(truck.chassis, trailer.frame)
 	_build_hud()
-	show_msg("Pulsa %s en la zona de CARGA para cargar cajas" % Settings.keys_text("load"))
+	sys.blink_tick.connect(audio.click)
+	show_msg("Pulsa %s para dar contacto y otra vez para arrancar. Luego %s para meter D" % [Settings.keys_text("ignition"), Settings.keys_text("shift_up")])
+	if "--luces" in args:
+		sys.lights_mode = 2
+		sys.high_beam = true
+		sys.beacon = true
+		sys.wipers = 1
+	if autopilot:
+		sys.contact = true
+		truck.engine_running = true
+		truck.gear = 2
+		handbrake = false
 	for a in args:   # opciones de prueba: --susp=64 --awd --low
 		if a.begins_with("--susp="):
 			truck.susp_target = float(a.substr(7))
@@ -61,6 +86,8 @@ func _ready() -> void:
 		truck.awd = true
 	if "--low" in args:
 		truck.low_range = true
+	if "--flow" in args:
+		add_child(load("res://tests/flow_test.gd").new())
 	if "--menu" in args:
 		_open_menu.call_deferred()
 
@@ -82,14 +109,51 @@ func _unhandled_input(event: InputEvent) -> void:
 		_set_handbrake(not handbrake)
 	elif event.is_action("shift_up"):
 		if truck.auto_gearbox:
-			show_msg("Cambio automático: pulsa %s para pasar a manual" % Settings.keys_text("toggle_auto"))
-		elif truck.shift_up():
-			pass
+			var m := truck.selector_up()
+			if m != "":
+				show_msg(m)
+		elif not truck.shift_up():
+			show_msg("Ya vas en la marcha más larga")
 	elif event.is_action("shift_down"):
 		if truck.auto_gearbox:
-			show_msg("Cambio automático: pulsa %s para pasar a manual" % Settings.keys_text("toggle_auto"))
+			var m := truck.selector_down()
+			if m != "":
+				show_msg(m)
 		elif not truck.shift_down():
 			show_msg("¡No entra! Se pasaría de vueltas (o vas demasiado rápido para la R)")
+	elif event.is_action("neutral"):
+		truck.set_neutral()
+		show_msg("Punto muerto (N)")
+	elif event.is_action("ignition"):
+		sys.ignition()
+	elif event.is_action("retarder"):
+		sys.cycle_retarder()
+	elif event.is_action("diff_lock"):
+		sys.toggle_diff()
+	elif event.is_action("cruise"):
+		sys.toggle_cruise()
+	elif event.is_action("cruise_up"):
+		sys.cruise_adjust(5.0)
+	elif event.is_action("cruise_down"):
+		sys.cruise_adjust(-5.0)
+	elif event.is_action("limiter"):
+		sys.toggle_limiter()
+	elif event.is_action("susp_preset"):
+		sys.cycle_suspension_preset()
+	elif event.is_action("lights"):
+		sys.toggle_lights()
+	elif event.is_action("high_beam"):
+		sys.toggle_high_beam()
+	elif event.is_action("ind_left"):
+		sys.set_indicator(-1)
+	elif event.is_action("ind_right"):
+		sys.set_indicator(1)
+	elif event.is_action("hazards"):
+		sys.hazards = not sys.hazards
+	elif event.is_action("beacon"):
+		sys.beacon = not sys.beacon
+	elif event.is_action("wipers"):
+		sys.cycle_wipers()
 	elif event.is_action("toggle_auto"):
 		show_msg(truck.toggle_auto())
 	elif event.is_action("toggle_awd"):
@@ -278,14 +342,45 @@ func _attach() -> void:
 
 func toggle_hitch() -> void:
 	if is_instance_valid(hitch_joint):
+		if absf(truck.speed()) > 30.0:
+			show_msg("Para el camión para desenganchar")
+			return
 		hitch_joint.queue_free()
 		hitch_joint = null
-		show_msg("Remolque desenganchado")
-	elif truck.hitch_global().distance_to(trailer.hitch_global()) < 32.0:
-		_attach()
-		show_msg("Remolque enganchado")
+		trailer.set_legs(true)
+		show_msg("Remolque desenganchado: patas de apoyo bajadas")
+	elif truck.hitch_global().distance_to(trailer.hitch_global()) < 70.0:
+		coupling = true
+		show_msg("Enganchando…")
 	else:
-		show_msg("Acerca el enganche del camión al remolque")
+		show_msg("Acércate marcha atrás al remolque (sube o baja la suspensión para igualar la altura)")
+
+## Acopla el remolque poco a poco hasta que los dos enganches coinciden (quinta rueda).
+func _update_coupling(delta: float) -> void:
+	if is_instance_valid(hitch_joint):
+		coupling = false
+		return
+	var d := truck.hitch_global() - trailer.hitch_global()
+	# Al recular despacio contra el remolque, la quinta rueda engancha sola
+	if not coupling and d.length() < 26.0 and truck.reversing and absf(truck.speed()) < 320.0:
+		coupling = true
+	if not coupling:
+		return
+	if d.length() < 3.0:
+		coupling = false
+		_attach()
+		trailer.set_legs(false)
+		show_msg("Remolque enganchado")
+		if audio:
+			audio.gear_clunk()
+		return
+	if d.length() > 90.0:
+		coupling = false
+		show_msg("Enganche fallido: acércate más")
+		return
+	var f := d * 900.0 - (trailer.frame.linear_velocity - truck.chassis.linear_velocity) * 60.0
+	trailer.frame.apply_force(f, trailer.hitch_global() - trailer.frame.global_position)
+	truck.chassis.apply_force(-f * 0.3, truck.hitch_global() - truck.chassis.global_position)
 
 func right_vehicle() -> void:
 	var list := truck.bodies()
@@ -388,15 +483,30 @@ func _remove_crate(c: RigidBody2D, ok: bool) -> void:
 
 func refuel() -> void:
 	if not _in_zone(truck.chassis.global_position.x, FUEL_ZONE):
-		show_msg("Ve al surtidor para repostar")
+		show_msg("Ve a la gasolinera para repostar o reparar")
 		return
-	var liters := minf(FUEL_MAX - fuel, money / FUEL_PRICE)
-	if liters <= 0.5:
-		show_msg("Depósito lleno o sin dinero")
+	if absf(truck.speed()) > 20.0:
+		show_msg("Para el camión")
 		return
-	fuel += liters
-	money -= int(ceil(liters * FUEL_PRICE))
-	show_msg("Repostados %d L" % int(liters))
+	var parts: PackedStringArray = []
+	var liters := minf(TruckSystems.FUEL_MAX - sys.fuel, money / FUEL_PRICE)
+	if liters > 0.5:
+		sys.fuel += liters
+		money -= int(ceil(liters * FUEL_PRICE))
+		parts.append("%d L de gasóleo" % int(liters))
+	var ab := minf(TruckSystems.ADBLUE_MAX - sys.adblue, money / ADBLUE_PRICE)
+	if ab > 0.5:
+		sys.adblue += ab
+		money -= int(ceil(ab * ADBLUE_PRICE))
+		parts.append("%d L de AdBlue" % int(ab))
+	if sys.damage_total() > 0.5:
+		if money >= sys.repair_cost():
+			money -= sys.repair_cost()
+			sys.repair_all()
+			parts.append("reparación")
+		else:
+			parts.append("sin dinero para reparar ($%d)" % sys.repair_cost())
+	show_msg(("Gasolinera: " + ", ".join(parts)) if parts.size() > 0 else "Todo lleno y sin averías")
 
 # ---------------------------------------------------------------- loop
 func _physics_process(delta: float) -> void:
@@ -411,19 +521,32 @@ func _physics_process(delta: float) -> void:
 		_set_handbrake(Input.is_action_pressed("handbrake"))
 	truck.handbrake = handbrake
 	truck.set_suspension_input(Input.get_axis("susp_down", "susp_up"), delta)
-	truck.drive(throttle, brake, fuel > 0.0, delta)
+	sys.horn = Input.is_action_pressed("horn") and (sys.contact or truck.engine_running)
+	sys.air_horn = Input.is_action_pressed("air_horn") and truck.air[1] > 1.0
+	throttle = sys.update(delta, throttle, brake)
+	truck.drive(throttle, brake, sys.fuel > 0.0, delta)
+	_update_coupling(delta)
+	# Asfalto mojado: menos agarre
+	var grip := lerpf(1.4, 0.95, env.wetness)
+	for w in truck.wheels + trailer.wheels:
+		w.physics_material_override.friction = grip
 	# Remolque: frena con el camión; si está suelto, su freno de emergencia queda echado
 	if is_instance_valid(hitch_joint):
 		trailer.apply_brake(clampf(truck.air_min() / Truck.AIR_WARN, 0.25, 1.0) if truck.braking else (1.0 if truck.spring_brake else 0.0), delta)
 	else:
 		trailer.apply_brake(1.0, delta)
-	fuel = maxf(0.0, fuel - (0.05 + truck.engine_load * truck.rpm / 2400.0) * delta * 0.9)
 	if audio:
 		audio.rpm = truck.rpm
 		audio.engine_load = truck.engine_load
+		audio.running = truck.engine_running
+		audio.cranking = truck.cranking
+		audio.horn = sys.horn
+		audio.air_horn = sys.air_horn
+		audio.rain = env.rain
 		audio.volume = Settings.volume
-		audio.warning = truck.air_min() < Truck.AIR_WARN
-	if truck.air_min() < Truck.AIR_SPRING and absf(throttle) > 0.0 and int(sim_time * 2.0) % 6 == 0:
+		audio.warning = (sys.contact or truck.engine_running) and (truck.air_min() < Truck.AIR_WARN or sys.oil_bar < 0.9 and truck.engine_running)
+	lights.update(sys, truck, is_instance_valid(hitch_joint), env.is_dark(), sim_time)
+	if truck.engine_running and truck.air_min() < Truck.AIR_SPRING and absf(throttle) > 0.0 and int(sim_time * 2.0) % 6 == 0:
 		show_msg("Cargando calderines… el freno de muelle se suelta a %.1f bar" % Truck.AIR_SPRING)
 	trailer.set_dump(dump)
 	_update_crates(delta)
@@ -442,8 +565,8 @@ func _process(delta: float) -> void:
 	var kmh := absf(truck.speed()) / PX_PER_M * 3.6
 	var dist := (truck.chassis.global_position.x - start_x) / PX_PER_M
 	var hitched := "enganchado" if is_instance_valid(hitch_joint) else "SUELTO"
-	dash.fuel = fuel
 	dash.hitched = is_instance_valid(hitch_joint)
+	dash.trailer_load = trailer.axle_load()
 	hud.text = "Distancia: %4d m    Dinero: $%d\nCarga: %d cajas    Entregadas: %d    Perdidas: %d\nRemolque: %s    Basculante: %d°" % [
 		int(dist), money, crates_in_bed(), delivered, lost, hitched, int(absf(trailer.bed_tilt_deg()))]
 	if msg_time > 0.0:
@@ -469,7 +592,7 @@ func _build_hud() -> void:
 	layer.add_child(hud)
 	var title := Label.new()
 	title.text = "RUTA PESADA · prototipo"
-	title.position = Vector2(1000, 14)
+	title.position = Vector2(500, 14)
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
 	layer.add_child(title)
@@ -483,8 +606,8 @@ func _build_hud() -> void:
 	help.add_theme_constant_override("outline_size", 4)
 	layer.add_child(help)
 	msg = Label.new()
-	msg.position = Vector2(340, 160)
-	msg.size = Vector2(600, 40)
+	msg.position = Vector2(190, 455)
+	msg.size = Vector2(900, 40)
 	msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	msg.add_theme_font_size_override("font_size", 26)
 	msg.add_theme_color_override("font_outline_color", Color(0, 0, 0))
@@ -492,20 +615,35 @@ func _build_hud() -> void:
 	layer.add_child(msg)
 	dash = Dashboard.new()
 	dash.truck = truck
-	dash.fuel_max = FUEL_MAX
-	dash.position = Vector2((1280.0 - Dashboard.W) * 0.5, 720.0 - Dashboard.H - 8.0)
+	dash.sys = sys
+	dash.env = env
+	dash.position = Vector2((1280.0 - Dashboard.W) * 0.5, 720.0 - Dashboard.H - 6.0)
 	layer.add_child(dash)
+	layer.layer = 3
+	var wlayer := CanvasLayer.new()
+	wlayer.layer = 2
+	add_child(wlayer)
+	wfx = WindshieldFx.new()
+	wfx.env = env
+	wfx.sys = sys
+	wlayer.add_child(wfx)
 	legend_panel = PanelContainer.new()
-	legend_panel.position = Vector2(1010, 44)
+	legend_panel.position = Vector2(780, 10)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0, 0, 0, 0.5)
 	sb.set_content_margin_all(8)
 	legend_panel.add_theme_stylebox_override("panel", sb)
 	layer.add_child(legend_panel)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 14)
+	legend_panel.add_child(cols)
 	legend_label = Label.new()
-	legend_label.add_theme_font_size_override("font_size", 11)
-	legend_label.add_theme_constant_override("line_spacing", -3)
-	legend_panel.add_child(legend_label)
+	legend_label2 = Label.new()
+	for l in [legend_label, legend_label2]:
+		l.add_theme_font_size_override("font_size", 11)
+		l.add_theme_constant_override("line_spacing", -3)
+		l.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		cols.add_child(l)
 	_refresh_legend()
 	audio = EngineAudio.new()
 	add_child(audio)
@@ -519,17 +657,19 @@ func _refresh_legend() -> void:
 	if not legend_label:
 		return
 	legend_panel.visible = Settings.show_legend
-	var lines: PackedStringArray = []
-	for g in Settings.GROUPS:
-		if lines.size() > 0:
-			lines.append("")
-		lines.append(g[0])
+	var cols_txt := ["", ""]
+	for gi in Settings.GROUPS.size():
+		var g = Settings.GROUPS[gi]
+		var lines: PackedStringArray = [g[0]]
 		for action in g[1]:
 			var extra := ""
 			if action == "handbrake":
 				extra = " (pulsar)" if Settings.handbrake_toggle else " (mantener)"
 			lines.append("  %s  —  %s%s" % [Settings.keys_text(action), Settings.label_of(action), extra])
-	legend_label.text = "\n".join(lines)
+		var c := 0 if gi < 3 else 1
+		cols_txt[c] += ("\n" if cols_txt[c] != "" else "") + "\n".join(lines) + "\n"
+	legend_label.text = cols_txt[0].strip_edges(false, true)
+	legend_label2.text = cols_txt[1].strip_edges(false, true)
 	var help := legend_panel.get_parent().get_node_or_null("Help")
 	if help:
 		help.text = "%s leyenda de teclas  ·  %s opciones (resolución, teclas, freno de mano)" % [Settings.keys_text("legend"), Settings.keys_text("menu")]
