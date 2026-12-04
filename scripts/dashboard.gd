@@ -1,11 +1,22 @@
 class_name Dashboard
 extends Control
-## Salpicadero: dos filas de testigos, manómetro doble de aire, cuentarrevoluciones con la marcha,
-## velocímetro, combustible, relojes pequeños (temperatura, aceite, batería, AdBlue, frenos),
-## pantalla digital (hora, tacógrafo, crucero, retarder, consumo, peso por eje) y suspensión.
+## Cuadro de instrumentos de camión: manómetro doble de aire, cuentarrevoluciones, pantalla
+## central (marcha, velocidad, tacógrafo, crucero, retarder, pesos por eje...), velocímetro,
+## gasóleo/AdBlue y temperatura del motor, con una tira de testigos con símbolos (no texto).
+## Todo es vectorial: se ve nítido a cualquier resolución (diseño base 1280×720, escala hasta 4K).
+## Al dar contacto hace el autotest real: barrido de agujas y todos los testigos encendidos.
 
-const W := 1250.0
-const H := 212.0
+const W := 900.0
+const H := 222.0
+const FACE := Color(0.035, 0.037, 0.042)
+const TICK := Color(0.94, 0.94, 0.9)
+const NEEDLE := Color(1.0, 0.36, 0.08)
+const OFF := Color(1, 1, 1, 0.055)            # testigo apagado (apenas se intuye)
+const RED := Color(1.0, 0.16, 0.1)
+const AMB := Color(1.0, 0.62, 0.0)
+const GRN := Color(0.15, 0.95, 0.35)
+const BLU := Color(0.2, 0.5, 1.0)
+
 var truck: Truck
 var sys: TruckSystems
 var env: WorldEnv
@@ -13,186 +24,458 @@ var hitched := true
 var trailer_load := 0.0
 var blink := 0.0
 
+# Agujas con inercia (como las de verdad) y autotest al dar contacto
+var _n := {"rpm": 0.0, "kmh": 0.0, "air0": 0.0, "air1": 0.0, "fuel": 0.0, "temp": 0.0, "adblue": 0.0}
+var _was_contact := false
+var _selftest := 0.0
+var _susp_popup := 0.0
+var _last_susp_target := -1.0
+var _gear_flash := 0.0
+var _last_gear := ""
+
 func _ready() -> void:
 	size = Vector2(W, H)
+	custom_minimum_size = size
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 func _process(delta: float) -> void:
 	blink += delta
+	if truck == null or sys == null:
+		return
+	var powered := sys.contact or truck.engine_running
+	if powered and not _was_contact:
+		_selftest = 2.2
+	_was_contact = powered
+	_selftest = maxf(0.0, _selftest - delta)
+	if absf(truck.susp_target - _last_susp_target) > 0.01:
+		if _last_susp_target >= 0.0:
+			_susp_popup = 2.5
+		_last_susp_target = truck.susp_target
+	_susp_popup = maxf(0.0, _susp_popup - delta)
+	if truck.gear_name() != _last_gear:
+		_last_gear = truck.gear_name()
+		_gear_flash = 0.35
+	_gear_flash = maxf(0.0, _gear_flash - delta)
+
+	var kmh := absf(truck.speed()) / TruckSystems.PX_PER_KMH
+	var targets := {
+		"rpm": truck.rpm, "kmh": kmh, "air0": truck.air[0], "air1": truck.air[1],
+		"fuel": sys.fuel / TruckSystems.FUEL_MAX if powered else 0.0,
+		"temp": sys.coolant if powered else 40.0,
+		"adblue": sys.adblue / TruckSystems.ADBLUE_MAX if powered else 0.0,
+	}
+	if _selftest > 0.0:
+		# Barrido: sube al máximo y vuelve
+		var k := sin(clampf((2.2 - _selftest) / 1.6, 0.0, 1.0) * PI)
+		targets["rpm"] = maxf(targets["rpm"], k * 2500.0)
+		targets["kmh"] = maxf(kmh, k * 125.0)
+		targets["fuel"] = maxf(targets["fuel"], k)
+		targets["temp"] = maxf(targets["temp"], 40.0 + k * 80.0)
+		targets["adblue"] = maxf(targets["adblue"], k)
+	for key in _n:
+		var speed := 9.0 if key in ["rpm", "kmh"] else 3.0
+		_n[key] = lerpf(_n[key], targets[key], clampf(delta * speed, 0.0, 1.0))
 	queue_redraw()
 
-func _text(center: Vector2, t: String, sz: int, col: Color, w := 160.0) -> void:
-	draw_string(ThemeDB.fallback_font, center + Vector2(-w * 0.5, sz * 0.36), t, HORIZONTAL_ALIGNMENT_CENTER, w, sz, col)
+# ---------------------------------------------------------------- utilidades de dibujo
+func _text(c: Vector2, t: String, size: float, col: Color, font: Font = HudTheme.FONT_SEMI) -> void:
+	Telltales._text(self, c, t, size, col, font)
 
-func _text_left(pos: Vector2, t: String, sz: int, col: Color) -> void:
-	draw_string(ThemeDB.fallback_font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, col)
+func _text_l(p: Vector2, t: String, size: float, col: Color, font: Font = HudTheme.FONT) -> void:
+	draw_string(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, int(round(size)), col)
 
-func _ang(v: float, vmin: float, vmax: float) -> float:
-	return deg_to_rad(135.0) + deg_to_rad(270.0) * clampf((v - vmin) / (vmax - vmin), 0.0, 1.0)
+func _text_r(p: Vector2, t: String, size: float, col: Color, font: Font = HudTheme.FONT) -> void:
+	var fs := int(round(size))
+	var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	draw_string(font, p - Vector2(w, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
-func _gauge(c: Vector2, R: float, vmin: float, vmax: float, major: float, minor: float,
-		red_from: float, red_to: float, label: String, fmt_div := 1.0, numbers := true) -> void:
-	draw_circle(c, R + 6, Color(0.55, 0.57, 0.6))
-	draw_circle(c, R + 3, Color(0.05, 0.05, 0.06))
-	if red_to > red_from:
-		draw_arc(c, R - 5, _ang(red_from, vmin, vmax), _ang(red_to, vmin, vmax), 24, Color(0.9, 0.12, 0.1), 7)
+## Ángulo de una esfera de 270° (de abajo-izquierda a abajo-derecha, en sentido horario).
+func _ang(v: float, vmin: float, vmax: float, a0 := 135.0, sweep := 270.0) -> float:
+	return deg_to_rad(a0 + sweep * clampf((v - vmin) / (vmax - vmin), 0.0, 1.0))
+
+## Anillo con degradado vertical (bisel cromado / satinado).
+func _ring(c: Vector2, r_in: float, r_out: float, top: Color, bottom: Color, segs := 64) -> void:
+	for i in segs:
+		var a0 := TAU * i / segs
+		var a1 := TAU * (i + 1) / segs
+		var d0 := Vector2.from_angle(a0)
+		var d1 := Vector2.from_angle(a1)
+		var t0 := (d0.y + 1.0) * 0.5
+		var t1 := (d1.y + 1.0) * 0.5
+		var c0 := top.lerp(bottom, t0)
+		var c1 := top.lerp(bottom, t1)
+		draw_polygon(PackedVector2Array([c + d0 * r_in, c + d0 * r_out, c + d1 * r_out, c + d1 * r_in]),
+			PackedColorArray([c0, c0, c1, c1]))
+
+## Esfera: bisel, fondo con viñeteado y un reflejo suave del cristal.
+func _face(c: Vector2, R: float) -> void:
+	draw_circle(c + Vector2(0, 3), R + 9, Color(0, 0, 0, 0.45))
+	_ring(c, R + 1.5, R + 8, Color(0.62, 0.64, 0.68), Color(0.16, 0.17, 0.19))
+	_ring(c, R, R + 1.8, Color(0.05, 0.05, 0.06), Color(0.32, 0.33, 0.36))
+	for i in 6:
+		var t := float(i) / 5.0
+		draw_circle(c, R * (1.0 - t * 0.55), FACE.lerp(Color(0.085, 0.09, 0.1), t))
+
+func _glass(c: Vector2, R: float) -> void:
+	var pts := PackedVector2Array()
+	var cols := PackedColorArray()
+	for i in 21:
+		var a := deg_to_rad(200.0 + 110.0 * i / 20.0)
+		pts.append(c + Vector2.from_angle(a) * R * 0.96)
+		cols.append(Color(1, 1, 1, 0.0))
+	for i in 21:
+		var a := deg_to_rad(310.0 - 110.0 * i / 20.0)
+		pts.append(c + Vector2.from_angle(a) * R * 0.55 + Vector2(0, -R * 0.12))
+		cols.append(Color(1, 1, 1, 0.045))
+	draw_polygon(pts, cols)
+
+## Escala: marcas, números y zonas de color.
+func _scale(c: Vector2, R: float, vmin: float, vmax: float, major: float, minor: float,
+		labels: Array, zones: Array, a0 := 135.0, sweep := 270.0, num_size := 15.0, tick_len := 11.0) -> void:
+	for z in zones:
+		draw_arc(c, R - 3.5, _ang(z[0], vmin, vmax, a0, sweep), _ang(z[1], vmin, vmax, a0, sweep), 32, z[2], 4.0, true)
 	var steps := int(round((vmax - vmin) / minor))
-	var every := int(round(major / minor))
+	var every := maxi(1, int(round(major / minor)))
 	for k in steps + 1:
 		var v := vmin + k * minor
-		var d := Vector2.from_angle(_ang(v, vmin, vmax))
+		var d := Vector2.from_angle(_ang(v, vmin, vmax, a0, sweep))
 		var big := k % every == 0
-		draw_line(c + d * (R - (12.0 if big else 6.0)), c + d * R, Color.WHITE, 2.5 if big else 1.2)
-		if big and numbers:
-			_text(c + d * (R - 24), str(snappedf(v / fmt_div, 0.1)).trim_suffix(".0"), 14, Color.WHITE, 40)
-	_text(c + Vector2(0, R * 0.62), label, 12, Color(0.75, 0.78, 0.8), R * 2)
+		var half := (not big) and every % 2 == 0 and k % (every / 2) == 0
+		var l := tick_len if big else (tick_len * 0.7 if half else tick_len * 0.45)
+		draw_line(c + d * (R - 6.0 - l), c + d * (R - 6.0), TICK if big else Color(TICK, 0.75), 2.4 if big else 1.3, true)
+	for lb in labels:
+		var d := Vector2.from_angle(_ang(lb[0], vmin, vmax, a0, sweep))
+		_text(c + d * (R - 6.0 - tick_len - num_size * 0.75), lb[1], num_size, TICK, HudTheme.FONT_SEMI)
 
-func _needle(c: Vector2, R: float, vmin: float, vmax: float, value: float, col: Color, width := 4.0) -> void:
-	var a := _ang(value, vmin, vmax)
-	draw_line(c - Vector2.from_angle(a) * 8, c + Vector2.from_angle(a) * (R - 7), col, width)
-	draw_circle(c, 6, Color(0.3, 0.3, 0.3))
+## Aguja afilada con sombra y tapón central.
+func _needle(c: Vector2, R: float, a: float, col := NEEDLE, width := 5.0, tail := 14.0, cap := 8.0) -> void:
+	var d := Vector2.from_angle(a)
+	var n := Vector2(-d.y, d.x)
+	for pass_i in 2:
+		var off := Vector2(2.0, 3.0) if pass_i == 0 else Vector2.ZERO
+		var cc := c + off
+		var shape := PackedVector2Array([cc - d * tail + n * width * 0.45, cc + n * width * 0.5, cc + d * (R - 4.0) + n * 0.8,
+			cc + d * (R - 4.0) - n * 0.8, cc - n * width * 0.5, cc - d * tail - n * width * 0.45])
+		draw_colored_polygon(shape, Color(0, 0, 0, 0.45) if pass_i == 0 else col)
+	draw_line(c + d * (R * 0.35), c + d * (R - 5.0), col.lightened(0.35), 1.0, true)
+	draw_circle(c, cap + 1.5, Color(0.02, 0.02, 0.02))
+	draw_circle(c, cap, Color(0.2, 0.21, 0.23))
+	draw_circle(c + Vector2(-cap * 0.25, -cap * 0.3), cap * 0.45, Color(0.38, 0.39, 0.42))
 
-## Reloj pequeño de barra vertical
-func _bar(x: float, label: String, value: float, vmin: float, vmax: float, txt: String, warn: bool, warn_low := false) -> void:
-	var r := Rect2(Vector2(x, 66), Vector2(22, 96))
-	draw_rect(r, Color(0.14, 0.14, 0.16))
-	var f := clampf((value - vmin) / (vmax - vmin), 0.0, 1.0)
-	var col := Color(0.9, 0.15, 0.1) if warn else Color(0.35, 0.8, 0.45)
-	draw_rect(Rect2(r.position + Vector2(0, r.size.y * (1.0 - f)), Vector2(r.size.x, r.size.y * f)), col)
-	draw_rect(r, Color(0.4, 0.4, 0.43), false, 1.2)
-	_text(Vector2(x + 11, 176), txt, 12, Color.WHITE, 60)
-	_text(Vector2(x + 11, 194), label, 10, Color(0.75, 0.78, 0.8), 60)
+## Reloj pequeño de arco (gasóleo, temperatura): pivote abajo, arco de 100° arriba.
+func _small_gauge(c: Vector2, R: float, value: float, vmin: float, vmax: float, left: String, right: String,
+		zones: Array, icon: String, icon_col: Color) -> void:
+	var a0 := -140.0
+	var sweep := 100.0
+	for z in zones:
+		draw_arc(c, R - 2.0, _ang(z[0], vmin, vmax, a0, sweep), _ang(z[1], vmin, vmax, a0, sweep), 16, z[2], 4.0, true)
+	for k in 5:
+		var d := Vector2.from_angle(deg_to_rad(a0 + sweep * k / 4.0))
+		var big := k % 2 == 0
+		draw_line(c + d * (R - (11.0 if big else 7.0)), c + d * (R - 1.0), TICK, 2.2 if big else 1.2, true)
+	var dl := Vector2.from_angle(deg_to_rad(a0))
+	var dr := Vector2.from_angle(deg_to_rad(a0 + sweep))
+	_text(c + dl * (R + 9.0), left, 12, TICK, HudTheme.FONT_SEMI)
+	_text(c + dr * (R + 9.0), right, 12, TICK, HudTheme.FONT_SEMI)
+	Telltales.draw(self, icon, c + Vector2(0, -R * 0.42), 8.0, icon_col)
+	_needle(c, R, _ang(value, vmin, vmax, a0, sweep), NEEDLE, 4.0, 6.0, 5.5)
 
-func _light(r: Rect2, t: String, on: bool, col: Color) -> void:
-	draw_rect(r, col if on else Color(0.13, 0.13, 0.15))
-	draw_rect(r, Color(0.33, 0.33, 0.36), false, 1.2)
-	_text(r.get_center(), t, 12, Color.WHITE if on else Color(0.4, 0.4, 0.43), r.size.x)
-
+# ---------------------------------------------------------------- dibujo
 func _draw() -> void:
 	if truck == null or sys == null:
 		return
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.07, 0.07, 0.08, 0.9)
-	bg.set_corner_radius_all(16)
-	bg.border_color = Color(0.3, 0.3, 0.33)
-	bg.set_border_width_all(2)
-	draw_style_box(bg, Rect2(Vector2.ZERO, size))
+	_housing()
+	var powered := sys.contact or truck.engine_running
+	var test := _selftest > 0.0
+	_telltales(powered, test)
+	_air_gauge(Vector2(96, 134), 54.0)
+	_tacho(Vector2(268, 130), 82.0)
+	_display(Rect2(Vector2(362, 46), Vector2(176, 166)), powered)
+	_speedo(Vector2(632, 130), 82.0)
+	# Gasóleo (con AdBlue debajo) y temperatura del refrigerante
+	var fc := Vector2(806, 114)
+	_face_rect(Rect2(Vector2(744, 48), Vector2(124, 164)))
+	_small_gauge(fc, 50.0, _n["fuel"], 0.0, 1.0, "0", "1", [[0.0, 0.12, RED]], "fuel", TICK if powered else OFF)
+	_text(fc + Vector2(0, -50 - 6), "½", 12, TICK)
+	_adblue_bar(Rect2(fc + Vector2(-30, 10), Vector2(60, 6)), _n["adblue"])
+	var tc := Vector2(806, 198)
+	_small_gauge(tc, 50.0, _n["temp"], 40.0, 120.0, "40", "120", [[105.0, 120.0, RED]], "coolant", TICK if powered else OFF)
+	if not powered:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.12))
 
+func _housing() -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.032, 0.036, 0.97)
+	sb.set_corner_radius_all(26)
+	sb.corner_radius_bottom_left = 14
+	sb.corner_radius_bottom_right = 14
+	sb.border_color = Color(0.2, 0.21, 0.23)
+	sb.set_border_width_all(2)
+	sb.shadow_color = Color(0, 0, 0, 0.5)
+	sb.shadow_size = 10
+	sb.anti_aliasing = true
+	draw_style_box(sb, Rect2(Vector2.ZERO, size))
+	# Brillo del borde superior (visera)
+	draw_line(Vector2(30, 2.5), Vector2(W - 30, 2.5), Color(1, 1, 1, 0.08), 1.5, true)
+	# Franja de testigos
+	var strip := StyleBoxFlat.new()
+	strip.bg_color = Color(0.012, 0.012, 0.015)
+	strip.set_corner_radius_all(8)
+	strip.border_color = Color(1, 1, 1, 0.05)
+	strip.set_border_width_all(1)
+	draw_style_box(strip, Rect2(Vector2(22, 7), Vector2(W - 44, 30)))
+
+func _face_rect(r: Rect2) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = FACE
+	sb.set_corner_radius_all(14)
+	sb.border_color = Color(0.3, 0.31, 0.34)
+	sb.set_border_width_all(2)
+	sb.anti_aliasing = true
+	draw_style_box(sb, r)
+
+func _telltales(powered: bool, test: bool) -> void:
 	var bl := fmod(blink, 0.6) < 0.35
 	var running := truck.engine_running
-	var c_on := sys.contact or running
-	var air_lo := truck.air_min() < Truck.AIR_WARN
-	var RED := Color(0.85, 0.1, 0.08)
-	var AMB := Color(0.9, 0.55, 0.05)
-	var GRN := Color(0.15, 0.6, 0.25)
-	var BLU := Color(0.15, 0.4, 0.85)
-	var lights := [
-		["(P)", truck.spring_brake, RED],
-		["AIRE", air_lo and bl and c_on, RED],
-		["FRENO", truck.braking, RED],
-		["ACEITE", c_on and sys.oil_bar < 0.9, RED],
-		["TEMP", sys.coolant > 105.0 and bl, RED],
-		["BATERÍA", c_on and sys.volts < 25.0, RED],
-		["MOTOR", sys.dmg_engine > 20.0 or sys.dmg_clutch > 60.0, AMB],
-		["PRECAL.", sys.contact and not running and sys.preheat < 1.0, AMB],
-		["ADBLUE", sys.adblue < TruckSystems.ADBLUE_MAX * 0.1, AMB],
-		["RESERVA", sys.fuel < TruckSystems.FUEL_MAX * 0.12, AMB],
-		["FRENOS °C", truck.brake_temp > 300.0, AMB],
-		["4x4" if truck.awd else "4x2", truck.awd, GRN],
-		["DIF", truck.diff_lock, AMB],
-		["LOW", truck.low_range, AMB],
-		["AUTO" if truck.auto_gearbox else "MAN", true, BLU],
-		["◄", sys.blink_on and (sys.indicator == -1 or sys.hazards), GRN],
-		["►", sys.blink_on and (sys.indicator == 1 or sys.hazards), GRN],
-		["⚠", sys.hazards and sys.blink_on, RED],
-		["POSICIÓN", sys.lights_mode >= 1, GRN],
-		["CRUCE", sys.lights_mode == 2, GRN],
-		["LARGAS", sys.high_beam, BLU],
-		["ROTATIVO", sys.beacon, AMB],
-		["REMOLQUE", hitched, GRN],
-		["LIMIT 90", sys.limiter_on, BLU],
+	var stop := running and (sys.oil_bar < 0.9 or sys.coolant > 110.0 or truck.air_min() < Truck.AIR_SPRING)
+	var left := [
+		["park", truck.spring_brake and powered, RED],
+		["brake", powered and truck.air_min() < Truck.AIR_WARN and (bl or not running), RED],
+		["stop", stop and bl, RED],
+		["oil", powered and sys.oil_bar < 0.9, RED],
+		["coolant", sys.coolant > 105.0 and bl, RED],
+		["battery", powered and sys.volts < 25.0, RED],
+		["engine", powered and (sys.dmg_engine > 20.0 or sys.dmg_clutch > 60.0 or sys.dmg_diff > 50.0), AMB],
+		["glow", sys.contact and not running and sys.preheat < 1.0, AMB],
+		["adblue", powered and sys.adblue < TruckSystems.ADBLUE_MAX * 0.1, AMB],
+		["fuel", powered and sys.fuel < TruckSystems.FUEL_MAX * 0.12, AMB],
+		["brake_temp", powered and truck.brake_temp > 300.0, AMB],
 	]
-	var per_row := 12
-	var lw := (W - 24.0 - (per_row - 1) * 4.0) / per_row
-	for i in lights.size():
-		var row := i / per_row
-		var col := i % per_row
-		_light(Rect2(Vector2(12 + col * (lw + 4.0), 8 + row * 24), Vector2(lw, 20)), lights[i][0], lights[i][1], lights[i][2])
+	var right := [
+		["diff", powered and truck.diff_lock, AMB],
+		["awd", powered and truck.awd, AMB],
+		["low", powered and truck.low_range, AMB],
+		["trailer", powered and hitched, GRN],
+		["beacon", sys.beacon, AMB],
+		["limiter", powered and sys.limiter_on, AMB],
+		["cruise", sys.cruise_on, GRN],
+		["position", sys.lights_mode >= 1, GRN],
+		["lowbeam", sys.lights_mode == 2, GRN],
+		["highbeam", sys.high_beam, BLU],
+	]
+	var step := 31.0
+	for i in left.size():
+		_lamp(left[i][0], Vector2(46 + i * step, 22), left[i][1] or (test and powered), left[i][2])
+	for i in right.size():
+		_lamp(right[i][0], Vector2(W - 46 - (right.size() - 1 - i) * step, 22), right[i][1] or (test and powered), right[i][2])
+	# Intermitentes y emergencia en el centro, sobre la pantalla
+	var on_l := sys.blink_on and (sys.indicator == -1 or sys.hazards)
+	var on_r := sys.blink_on and (sys.indicator == 1 or sys.hazards)
+	_lamp("ind_l", Vector2(W * 0.5 - 40, 22), on_l or (test and powered), GRN)
+	_lamp("hazard", Vector2(W * 0.5, 22), (sys.hazards and sys.blink_on) or (test and powered), RED)
+	_lamp("ind_r", Vector2(W * 0.5 + 40, 22), on_r or (test and powered), GRN)
 
-	var gy := 134.0
-	# Manómetro doble de los calderines
-	var ca := Vector2(80, gy)
-	_gauge(ca, 60, 0, 12, 2, 1, 0, Truck.AIR_WARN, "AIRE bar")
-	_needle(ca, 60, 0, 12, truck.air[0], Color(1, 0.3, 0.25))
-	_needle(ca, 60, 0, 12, truck.air[1], Color(0.3, 0.95, 0.4), 3.0)
+func _lamp(id: String, c: Vector2, on: bool, col: Color) -> void:
+	if on:
+		draw_circle(c, 12.5, Color(col, 0.12))
+		Telltales.draw(self, id, c, 10.0, col)
+	else:
+		Telltales.draw(self, id, c, 10.0, OFF)
 
-	# Cuentarrevoluciones + marcha
-	var ct := Vector2(232, gy)
-	_gauge(ct, 66, 0, 3000, 500, 100, Truck.RED_RPM, 3000, "rpm x1000", 1000.0)
-	_needle(ct, 66, 0, 3000, truck.rpm, Color(1, 0.5, 0.1))
-	var gcol := Color(1, 0.85, 0.2) if truck.shift_timer <= 0.0 else Color(0.5, 0.5, 0.5)
-	var gname := truck.gear_name() + (" L" if truck.low_range else "")
-	_text(ct + Vector2(0, -26), gname, 28, gcol, 90)
+func _air_gauge(c: Vector2, R: float) -> void:
+	_face(c, R)
+	_scale(c, R, 0, 12, 2, 1, [[0, "0"], [4, "4"], [8, "8"], [12, "12"]], [[0.0, Truck.AIR_WARN, Color(RED, 0.9)]], 135.0, 270.0, 13.0, 8.0)
+	_text(c + Vector2(0, R * 0.38), "bar", 11, HudTheme.INK_DIM, HudTheme.FONT)
+	_text(c + Vector2(-R * 0.36, R * 0.72), "I", 12, Color(1, 0.45, 0.35), HudTheme.FONT_BOLD)
+	_text(c + Vector2(R * 0.36, R * 0.72), "II", 12, Color(0.45, 1.0, 0.55), HudTheme.FONT_BOLD)
+	_glass(c, R)
+	_needle(c, R, _ang(_n["air1"], 0, 12), Color(0.35, 0.95, 0.45), 4.0, 10.0, 0.0)
+	_needle(c, R, _ang(_n["air0"], 0, 12), Color(1.0, 0.35, 0.25), 4.0, 10.0, 6.5)
 
-	# Velocímetro
-	var cs := Vector2(392, gy)
-	var kmh := absf(truck.speed()) / TruckSystems.PX_PER_KMH
-	_gauge(cs, 66, 0, 120, 20, 10, 90, 120, "km/h")
+func _tacho(c: Vector2, R: float) -> void:
+	_face(c, R)
+	var labels := []
+	for v in [0, 5, 10, 15, 20, 25]:
+		labels.append([v * 100.0, str(v)])
+	# Zona verde: par máximo / consumo mínimo. Roja: a partir del regulador.
+	_scale(c, R, 0, 2500, 500, 100, labels, [[Truck.PEAK_RPM, Truck.PEAK_END_RPM, Color(0.2, 0.85, 0.35, 0.9)],
+		[Truck.RED_RPM + 100.0, 2500.0, Color(RED, 0.95)]], 135.0, 270.0, 17.0)
+	_text(c + Vector2(0, R * 0.36), "x100 r/min", 11, HudTheme.INK_DIM, HudTheme.FONT)
+	# Contador de horas de motor (como en la esfera real)
+	var hrs := 12480.0 + sys.day_drive_min / 60.0
+	_odometer(c + Vector2(0, R * 0.62), "%06.1f h" % hrs, 11.0)
+	_glass(c, R)
+	_needle(c, R, _ang(_n["rpm"], 0, 2500))
+
+func _speedo(c: Vector2, R: float) -> void:
+	_face(c, R)
+	var labels := []
+	for v in range(0, 140, 20):
+		labels.append([float(v), str(v)])
+	_scale(c, R, 0, 125, 20, 5, labels, [], 135.0, 270.0, 17.0)
+	# Marca del limitador (90) y del crucero
+	var a90 := _ang(TruckSystems.LIMITER_KMH, 0, 125)
+	var d90 := Vector2.from_angle(a90)
+	draw_line(c + d90 * (R - 2), c + d90 * (R - 9), AMB if sys.limiter_on else Color(TICK, 0.3), 3.0, true)
 	if sys.cruise_on:
-		var a := _ang(sys.cruise_kmh, 0, 120)
-		draw_circle(cs + Vector2.from_angle(a) * 52, 4, Color(0.3, 0.8, 1.0))
-	_needle(cs, 66, 0, 120, kmh, Color(1, 0.5, 0.1))
-	_text(cs + Vector2(0, 26), "%d" % int(kmh), 22, Color.WHITE, 80)
+		var ac := _ang(sys.cruise_kmh, 0, 125)
+		var d := Vector2.from_angle(ac)
+		var n := Vector2(-d.y, d.x)
+		draw_colored_polygon(PackedVector2Array([c + d * (R - 1), c + d * (R - 11) + n * 5, c + d * (R - 11) - n * 5]), GRN)
+	_text(c + Vector2(0, R * 0.36), "km/h", 11, HudTheme.INK_DIM, HudTheme.FONT)
+	_odometer(c + Vector2(0, R * 0.62), "%07.1f km" % sys.odo_km, 11.0)
+	_glass(c, R)
+	_needle(c, R, _ang(_n["kmh"], 0, 125))
 
-	# Combustible
-	var cf := Vector2(528, gy + 6)
-	_gauge(cf, 44, 0, 1, 0.5, 0.25, 0, 0.12, "GASÓLEO", 1.0, false)
-	_needle(cf, 44, 0, 1, sys.fuel / TruckSystems.FUEL_MAX, Color(1, 0.5, 0.1), 3.0)
-	_text(cf + Vector2(-24, -2), "E", 13, Color.WHITE, 20)
-	_text(cf + Vector2(24, -2), "F", 13, Color.WHITE, 20)
-	_text(cf + Vector2(0, -14), "%d L" % int(sys.fuel), 12, Color.WHITE, 60)
+## Cuentakilómetros / horas: ventanita retroiluminada.
+func _odometer(c: Vector2, txt: String, sz: float) -> void:
+	var r := Rect2(c - Vector2(34, 8), Vector2(68, 16))
+	draw_rect(r, Color(0.01, 0.01, 0.012))
+	draw_rect(r, Color(1, 1, 1, 0.08), false, 1.0)
+	_text(c + Vector2(0, 0.5), txt, sz, Color(0.9, 0.9, 0.85, 0.85), HudTheme.FONT)
 
-	# Relojes pequeños
-	var bx := 600.0
-	_bar(bx, "AGUA", sys.coolant, 40, 120, "%d" % int(sys.coolant), sys.coolant > 105.0)
-	_bar(bx + 46, "ACEITE", sys.oil_bar, 0, 5, "%.1f" % sys.oil_bar, c_on and sys.oil_bar < 0.9)
-	_bar(bx + 92, "VOLT", sys.volts, 18, 30, "%.1f" % sys.volts, c_on and sys.volts < 25.0)
-	_bar(bx + 138, "ADBLUE", sys.adblue, 0, TruckSystems.ADBLUE_MAX, "%d%%" % int(sys.adblue / TruckSystems.ADBLUE_MAX * 100.0), sys.adblue < TruckSystems.ADBLUE_MAX * 0.1)
-	_bar(bx + 184, "FRENOS", truck.brake_temp, 0, 600, "%d" % int(truck.brake_temp), truck.brake_temp > 300.0)
+func _adblue_bar(r: Rect2, v: float) -> void:
+	var segs := 5
+	var gap := 2.0
+	var sw := (r.size.x - gap * (segs - 1)) / segs
+	for i in segs:
+		var on := v > (i + 0.5) / segs or (i == 0 and v > 0.02)
+		var col := (BLU.lightened(0.2) if v > 0.1 else AMB) if on else Color(1, 1, 1, 0.08)
+		draw_rect(Rect2(r.position + Vector2(i * (sw + gap), 0), Vector2(sw, r.size.y)), col)
+	_text(r.position + Vector2(r.size.x * 0.5, r.size.y + 9), "AdBlue", 10, HudTheme.INK_DIM, HudTheme.FONT)
 
-	# Pantalla digital
-	var lcd := Rect2(Vector2(822, 60), Vector2(290, 144))
-	draw_rect(lcd, Color(0.06, 0.12, 0.1))
-	draw_rect(lcd, Color(0.3, 0.45, 0.4), false, 1.5)
-	var lc := Color(0.55, 1.0, 0.75)
-	var x := lcd.position.x + 8
-	var y := lcd.position.y + 17
-	var ret_txt: String = ["OFF", "ESCAPE", "RET 2", "RET 3"][truck.retarder]
+# ---------------------------------------------------------------- pantalla central
+func _display(r: Rect2, powered: bool) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.01, 0.012, 0.016)
+	sb.set_corner_radius_all(10)
+	sb.border_color = Color(0.26, 0.27, 0.3)
+	sb.set_border_width_all(2)
+	sb.anti_aliasing = true
+	draw_style_box(sb, r)
+	if not powered:
+		return
+	var x0 := r.position.x
+	var y0 := r.position.y
+	var rw := r.size.x
+	var ink := HudTheme.INK
+	var dim := HudTheme.INK_DIM
+	if _selftest > 1.0:
+		_text(r.get_center() + Vector2(0, -8), "RUTA PESADA", 18, ink, HudTheme.FONT_BOLD)
+		_text(r.get_center() + Vector2(0, 14), "Comprobando sistemas…", 11, dim, HudTheme.FONT)
+		return
+	# Barra superior: hora y temperatura exterior
+	var hour := env.time_text() if env else "--:--"
+	_text_l(Vector2(x0 + 9, y0 + 16), hour, 13, ink, HudTheme.FONT_SEMI)
+	var amb := "%d °C" % int(env.ambient_c()) if env else ""
+	_text_r(Vector2(x0 + rw - 9, y0 + 16), amb, 13, ink, HudTheme.FONT_SEMI)
+	if env and env.rain > 0.1:
+		_text(Vector2(x0 + rw * 0.5, y0 + 11), "LLUVIA", 10, HudTheme.INFO, HudTheme.FONT_SEMI)
+	draw_line(Vector2(x0 + 6, y0 + 22), Vector2(x0 + rw - 6, y0 + 22), Color(1, 1, 1, 0.1), 1.0)
+
+	# Marcha: recuadro con modo (A/M), número grande e indicadores de rango
+	var gb := Rect2(Vector2(x0 + 8, y0 + 28), Vector2(70, 62))
+	var gsb := StyleBoxFlat.new()
+	gsb.bg_color = Color(0.07, 0.075, 0.085).lerp(Color(0.25, 0.2, 0.1), _gear_flash / 0.35 * 0.6)
+	gsb.set_corner_radius_all(6)
+	gsb.border_color = Color(1, 1, 1, 0.12)
+	gsb.set_border_width_all(1)
+	draw_style_box(gsb, gb)
+	var mode := "A" if truck.auto_gearbox else "M"
+	var gtxt: String = Truck.GEAR_NAMES[truck.gear]
+	var gcol := ink if truck.shift_timer <= 0.0 else Color(ink, 0.45)
+	if truck.gear == 0:
+		gcol = Color(1, 0.85, 0.3)
+	draw_rect(Rect2(gb.position + Vector2(4, 4), Vector2(15, 15)), HudTheme.ACCENT if truck.auto_gearbox else HudTheme.INFO)
+	_text(gb.position + Vector2(11.5, 11.8), mode, 12, Color(0.05, 0.05, 0.05), HudTheme.FONT_BOLD)
+	_text(gb.position + Vector2(gb.size.x * 0.56, 36), gtxt, 42 if gtxt.length() == 1 else 36, gcol, HudTheme.FONT_BOLD)
+	if truck.low_range:
+		_text(gb.position + Vector2(gb.size.x - 10, 11.5), "L", 11, AMB, HudTheme.FONT_BOLD)
+	# Flechas de cambio aconsejado (en manual)
+	if not truck.auto_gearbox and truck.gear >= 2 and truck.engine_running:
+		var up := truck.rpm > 1650.0 and truck.gear < Truck.GEARS.size() - 1
+		var down := truck.rpm < 950.0 and truck.gear > 2 and absf(truck.speed()) > 30.0
+		_arrow(gb.position + Vector2(gb.size.x - 10, 30), -1.0, GRN if up else Color(1, 1, 1, 0.1))
+		_arrow(gb.position + Vector2(gb.size.x - 10, 48), 1.0, AMB if down else Color(1, 1, 1, 0.1))
+
+	# Velocidad digital
+	var kmh := absf(truck.speed()) / TruckSystems.PX_PER_KMH
+	_text_r(Vector2(x0 + rw - 30, y0 + 70), "%d" % int(round(kmh)), 40, ink, HudTheme.FONT_BOLD)
+	_text_l(Vector2(x0 + rw - 28, y0 + 70), "km/h", 10, dim)
+	# Crucero / limitador / retarder
+	var cr := ""
+	var cr_col := dim
+	if sys.cruise_on:
+		cr = "CRUCERO %d" % int(sys.cruise_kmh)
+		cr_col = GRN
+	elif truck.susp_speed_limit() > 0.0:
+		cr = "SUSP %s  máx %d" % ["▲" if truck.susp_target > Truck.SUSP_HIGH_FROM or truck.susp_len > Truck.SUSP_HIGH_FROM else "▼", int(truck.susp_speed_limit())]
+		cr_col = AMB
+	elif sys.limiter_on:
+		cr = "LIM %d" % int(TruckSystems.LIMITER_KMH)
+	_text_l(Vector2(x0 + 86, y0 + 87), cr, 11, cr_col, HudTheme.FONT_SEMI)
+	if truck.retarder > 0:
+		var rt: String = ["", "ESC", "RET 2", "RET 3"][truck.retarder]
+		var rc := HudTheme.INFO if (truck.exhaust_brake_on or truck.retarder >= 2) else dim
+		_text_r(Vector2(x0 + rw - 8, y0 + 87), rt, 11, rc, HudTheme.FONT_SEMI)
+
+	draw_line(Vector2(x0 + 6, y0 + 95), Vector2(x0 + rw - 6, y0 + 95), Color(1, 1, 1, 0.1), 1.0)
+	if _susp_popup > 0.0:
+		_susp_page(Rect2(Vector2(x0, y0 + 96), Vector2(rw, r.size.y - 96)))
+		return
+	# Datos
+	var ly := y0 + 112
+	var lh := 15.0
 	var drive_h := int(sys.drive_min) / 60
 	var drive_m := int(sys.drive_min) % 60
-	var tacho_col := Color(1, 0.4, 0.3) if sys.drive_min > TruckSystems.DRIVE_LIMIT_MIN - 15.0 else lc
+	var near := sys.drive_min > TruckSystems.DRIVE_LIMIT_MIN - 15.0
+	_row(Vector2(x0 + 9, ly), "Conducción", "%d:%02d / 4:30" % [drive_h, drive_m], HudTheme.BAD if near else ink)
+	var frac := clampf(sys.drive_min / TruckSystems.DRIVE_LIMIT_MIN, 0.0, 1.0)
+	draw_rect(Rect2(Vector2(x0 + 9, ly + 3), Vector2(rw - 18, 2)), Color(1, 1, 1, 0.08))
+	draw_rect(Rect2(Vector2(x0 + 9, ly + 3), Vector2((rw - 18) * frac, 2)), HudTheme.BAD if near else HudTheme.ACCENT)
+	if sys.break_min > 1.0 and sys.drive_min > 0.0:
+		_row(Vector2(x0 + 9, ly + lh + 2), "Pausa", "%d / 45 min" % int(sys.break_min), HudTheme.GOOD)
+	else:
+		_row(Vector2(x0 + 9, ly + lh + 2), "Consumo", ("%.0f L/100" % sys.consumption_l100) if sys.consumption_l100 > 0.5 else "-- L/100", ink)
 	var loads := truck.axle_loads()
-	var lines := [
-		["%s   %d °C   %s" % [env.time_text() if env else "--:--", int(env.ambient_c()) if env else 20, ("LLUVIA" if env and env.rain > 0.1 else "")], lc],
-		["TACÓGRAFO  %d h %02d min" % [drive_h, drive_m] + ("   PAUSA %d'" % int(sys.break_min) if sys.break_min > 1.0 else ""), tacho_col],
-		["CRUCERO %s   RETARDER %s" % [("%d" % int(sys.cruise_kmh)) if sys.cruise_on else "OFF", ret_txt], lc],
-		["CONSUMO %s L/100   LIMPIAS %s" % [("%d" % int(sys.consumption_l100)) if sys.consumption_l100 > 0.5 else "--", ["OFF", "INT", "RÁP"][sys.wipers]], lc],
-		["EJE 1 %.1f t  EJE 2 %.1f t" % [loads[1], loads[0]], Color(1, 0.4, 0.3) if loads[0] > 11.5 else lc],
-		["REMOLQUE %.1f t   AVERÍAS %d%%" % [trailer_load, int(sys.damage_total())], Color(1, 0.6, 0.3) if sys.damage_total() > 5.0 else lc],
-	]
-	for i in lines.size():
-		_text_left(Vector2(x, y + i * 22), lines[i][0], 13, lines[i][1])
+	var trl := (" · %.1f" % trailer_load) if hitched else ""
+	_row(Vector2(x0 + 9, ly + lh * 2 + 2), "Ejes" + (" · rem." if hitched else ""), "%.1f / %.1f%s t" % [loads[1], loads[0], trl], HudTheme.BAD if loads[0] > 13.0 else ink)
+	# Aviso más importante (o aceite y batería)
+	var warn := ""
+	if truck.brake_temp > 300.0:
+		warn = "FRENOS %d °C" % int(truck.brake_temp)
+	elif sys.dmg_chassis > 25.0:
+		warn = "BAJOS DAÑADOS %d %%" % int(sys.dmg_chassis)
+	elif sys.damage_total() > 5.0:
+		warn = "AVERÍAS %d %%" % int(sys.damage_total())
+	if warn != "":
+		_text_l(Vector2(x0 + 9, ly + lh * 3 + 2), warn, 11, AMB, HudTheme.FONT_SEMI)
+	else:
+		_row(Vector2(x0 + 9, ly + lh * 3 + 2), "Aceite · Bat.", "%.1f bar · %.1f V" % [sys.oil_bar, sys.volts], dim)
 
-	# Suspensión
-	var sx := 1122.0
-	_text(Vector2(sx + 60, 64), "SUSPENSIÓN", 12, Color(0.8, 0.82, 0.85), 120)
-	var bar := Rect2(Vector2(sx + 46, 78), Vector2(28, 96))
-	draw_rect(bar, Color(0.16, 0.16, 0.18))
-	var h := bar.size.y * truck.suspension_pct()
-	draw_rect(Rect2(bar.position + Vector2(0, bar.size.y - h), Vector2(bar.size.x, h)), Color(0.35, 0.72, 0.95))
-	var th := bar.size.y * (truck.susp_target - Truck.SUSP_MIN) / (Truck.SUSP_MAX - Truck.SUSP_MIN)
-	draw_line(Vector2(bar.position.x - 5, bar.end.y - th), Vector2(bar.end.x + 5, bar.end.y - th), Color.WHITE, 2.5)
-	draw_rect(bar, Color(0.4, 0.4, 0.43), false, 1.5)
-	_text(Vector2(sx + 20, 92), "▲ " + Settings.keys_text("susp_up"), 13, Color.WHITE, 50)
-	_text(Vector2(sx + 20, 160), "▼ " + Settings.keys_text("susp_down"), 13, Color.WHITE, 50)
-	_text(Vector2(sx + 60, 190), "%d%%  (%s)" % [int(truck.suspension_pct() * 100), Settings.keys_text("susp_preset")], 12, Color.WHITE, 120)
+func _row(p: Vector2, label: String, value: String, col: Color) -> void:
+	_text_l(p, label, 11, HudTheme.INK_DIM)
+	_text_r(p + Vector2(158, 0), value, 12, col, HudTheme.FONT_SEMI)
+
+func _arrow(c: Vector2, dir: float, col: Color) -> void:
+	draw_colored_polygon(PackedVector2Array([c + Vector2(0, dir * 6), c + Vector2(-6, -dir * 4), c + Vector2(6, -dir * 4)]), col)
+
+## Página de suspensión (aparece al subir o bajar): silueta del camión y nivel.
+func _susp_page(r: Rect2) -> void:
+	var c := r.position + Vector2(r.size.x * 0.42, r.size.y * 0.55)
+	var pct := truck.suspension_pct()
+	var tgt := (truck.susp_target - Truck.SUSP_MIN) / (Truck.SUSP_MAX - Truck.SUSP_MIN)
+	var lift := (pct - 0.5) * 16.0
+	var ink := HudTheme.INK
+	draw_line(c + Vector2(-60, 22), c + Vector2(60, 22), Color(1, 1, 1, 0.25), 1.0)
+	draw_circle(c + Vector2(-38, 15), 7, ink)
+	draw_circle(c + Vector2(40, 15), 7, ink)
+	draw_rect(Rect2(c + Vector2(-58, 2 - lift), Vector2(116, 5)), ink)
+	draw_rect(Rect2(c + Vector2(18, -22 - lift), Vector2(36, 24)), ink, false, 1.5)
+	var bx := r.position.x + r.size.x - 22
+	var bar := Rect2(Vector2(bx, r.position.y + 8), Vector2(8, r.size.y - 24))
+	draw_rect(bar, Color(1, 1, 1, 0.1))
+	draw_rect(Rect2(Vector2(bx, bar.end.y - bar.size.y * pct), Vector2(8, bar.size.y * pct)), HudTheme.INFO)
+	var ty := bar.end.y - bar.size.y * tgt
+	draw_line(Vector2(bx - 4, ty), Vector2(bx + 12, ty), ink, 2.0)
+	_text(r.position + Vector2(r.size.x * 0.42, r.size.y - 7), "Suspensión %d %%" % int(pct * 100.0), 11, HudTheme.INK_DIM, HudTheme.FONT)

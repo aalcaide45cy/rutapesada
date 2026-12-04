@@ -51,7 +51,7 @@ func build(pos: Vector2) -> void:
 		# Suspensión del remolque (ballesta): ranura + muelle
 		var g := GrooveJoint2D.new()
 		g.position = w.position + Vector2(0, -20)
-		g.length = 34
+		g.length = 52             # recorrido extra para la elevación neumática
 		g.initial_offset = 20
 		add_child(g)
 		g.node_a = frame.get_path()
@@ -110,8 +110,10 @@ func build(pos: Vector2) -> void:
 
 ## Freno del remolque: con el freno de servicio, o freno de emergencia si va suelto.
 func apply_brake(b: float, delta: float) -> void:
+	var t := 0.0
 	for w in wheels:
-		Truck.apply_wheel_brake(w, b, delta)
+		t += Truck.apply_wheel_brake(w, b, delta)
+	frame.apply_torque(-t * Truck.BRAKE_REACTION)
 
 ## Peso que cargan los ejes del remolque (toneladas "de juego").
 func axle_load() -> float:
@@ -142,6 +144,13 @@ func bed_tilt_deg() -> float:
 
 var raising := false
 var target := 0.0   # ángulo objetivo (rad, negativo = levantada)
+
+## Elevación de la suspensión neumática del remolque (va conectada a la de la tractora): px extra de altura.
+var ride_lift := 0.0
+func set_ride_lift(target: float, delta: float) -> void:
+	ride_lift = move_toward(ride_lift, clampf(target, 0.0, 18.0), Truck.SUSP_RATE * delta)
+	for s in springs:
+		s.rest_length = 40.0 + ride_lift
 
 func set_dump(r: bool) -> void:
 	raising = r

@@ -19,8 +19,15 @@ func _ready() -> void:
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 	panel = PanelContainer.new()
-	panel.position = Vector2(290, 30)
-	panel.size = Vector2(700, 660)
+	panel.custom_minimum_size = Vector2(700, 660)
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -350
+	panel.offset_right = 350
+	panel.offset_top = -330
+	panel.offset_bottom = 330
+	var psb := HudTheme.panel(14, 4.0)
+	psb.bg_color = Color(0.06, 0.065, 0.075, 0.97)
+	panel.add_theme_stylebox_override("panel", psb)
 	add_child(panel)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -33,6 +40,7 @@ func _ready() -> void:
 	var title := Label.new()
 	title.text = "OPCIONES"
 	title.add_theme_font_size_override("font_size", 28)
+	title.add_theme_font_override("font", HudTheme.FONT_BOLD)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(title)
 

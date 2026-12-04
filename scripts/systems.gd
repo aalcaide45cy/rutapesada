@@ -36,6 +36,8 @@ var adblue := 30.0
 var fuel_rate := 0.0                  # L/s
 var consumption_l100 := 0.0
 
+var odo_km := 284516.0                # cuentakilómetros (el camión no es nuevo)
+
 # ---- Tacógrafo (minutos de juego)
 var drive_min := 0.0
 var break_min := 0.0
@@ -52,6 +54,7 @@ var dmg_engine := 0.0
 var dmg_clutch := 0.0
 var dmg_brakes := 0.0
 var dmg_diff := 0.0
+var dmg_chassis := 0.0                # bajos y carrocería (roces, golpes con puentes)
 
 # ---- Luces y accesorios
 var lights_mode := 0                  # 0 apagadas, 1 posición/gálibo, 2 cruce
@@ -160,7 +163,7 @@ func cycle_wipers() -> void:
 	message.emit(["Limpiaparabrisas parado", "Limpiaparabrisas intermitente", "Limpiaparabrisas rápido"][wipers])
 
 func damage_total() -> float:
-	return dmg_engine + dmg_clutch + dmg_brakes + dmg_diff
+	return dmg_engine + dmg_clutch + dmg_brakes + dmg_diff + dmg_chassis
 
 func repair_cost() -> int:
 	return int(ceil(damage_total() * 3.0))
@@ -170,6 +173,7 @@ func repair_all() -> void:
 	dmg_clutch = 0.0
 	dmg_brakes = 0.0
 	dmg_diff = 0.0
+	dmg_chassis = 0.0
 
 # ---------------------------------------------------------------- simulación
 ## Devuelve el acelerador final (el crucero puede acelerar por ti).
@@ -207,6 +211,7 @@ func update(delta: float, throttle_in: float, brake_in: bool) -> float:
 	if running:
 		oil_bar = 1.2 + 3.4 * clampf((truck.rpm - 600.0) / 1900.0, 0.0, 1.0)
 		oil_bar -= maxf(0.0, coolant - 100.0) * 0.06 + dmg_engine * 0.015
+		oil_bar -= maxf(0.0, dmg_chassis - 60.0) * 0.04     # cárter tocado: pierde aceite
 		oil_bar = maxf(0.2, oil_bar)
 	else:
 		oil_bar = move_toward(oil_bar, 0.0, 3.0 * delta)
@@ -232,6 +237,8 @@ func update(delta: float, throttle_in: float, brake_in: bool) -> float:
 	adblue = maxf(0.0, adblue - fuel_rate * FUEL_GAME_MULT * 0.05 * delta)
 	consumption_l100 = lerpf(consumption_l100, (fuel_rate / maxf(kmh / 3600.0, 0.001) * 100.0) if kmh > 3.0 else 0.0, clampf(delta * 2.0, 0.0, 1.0))
 	consumption_l100 = minf(consumption_l100, 199.0)
+
+	odo_km += kmh * delta / 3600.0
 
 	# Tacógrafo
 	if running and kmh > 2.0:
