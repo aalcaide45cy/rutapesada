@@ -138,9 +138,9 @@ static func skin_truck_spec(truck: Truck, spec: Dictionary) -> Dictionary:
 	for i in a.arches.size():
 		var ws := sprite(c, wtex, Z_WHEEL)
 		ws.centered = true
-		ws.scale = Vector2.ONE * (2.0 * Truck.WHEEL_R / wtex.get_width())
+		ws.scale = Vector2.ONE * (2.0 * TruckDB.ARCH_R_GAME * TruckDB.WHEEL_FILL / wtex.get_width())
 		var lx: float = to_local.call(Vector2(a.arches[i], 0)).x
-		ws.position = Vector2(lx, Truck.WHEEL_Y)
+		ws.position = Vector2(lx, Truck.WHEEL_Y + Truck.WHEEL_R - TruckDB.ARCH_R_GAME * TruckDB.WHEEL_FILL)
 		var phys: int = 1 if i >= a.arches.size() - nfront else 0
 		visual.append([ws, lx, phys])
 	var helper := VehicleArt.new()
@@ -224,7 +224,7 @@ func _process(_delta: float) -> void:
 			for v in get_meta("wheels"):
 				var w: RigidBody2D = t.wheels[v[2]]
 				var lp := t.chassis.to_local(w.global_position)
-				v[0].position = Vector2(v[1], lp.y)
+				v[0].position = Vector2(v[1], lp.y + Truck.WHEEL_R - TruckDB.ARCH_R_GAME * TruckDB.WHEEL_FILL)   # apoyada en el suelo
 				v[0].rotation = w.global_rotation - t.chassis.global_rotation
 	if has_meta("trailer"):
 		var tr: Trailer = get_meta("trailer")

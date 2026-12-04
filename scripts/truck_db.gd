@@ -93,6 +93,40 @@ static func get_spec(id: String) -> Dictionary:
 static func texture(spec: Dictionary) -> Texture2D:
 	return load(ART_DIR + spec.id + ".webp")
 
+## Radio de la rueda dibujada respecto al paso de rueda (la goma llena el hueco con un poco de aire).
+const WHEEL_FILL := 0.93
+static var _previews := {}
+
+## Imagen del camión CON ruedas (para menús): el sprite no las trae, se pintan en cada paso de rueda.
+static func preview(spec: Dictionary) -> Texture2D:
+	if _previews.has(spec.id):
+		return _previews[spec.id]
+	var img: Image = texture(spec).get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	var a: Dictionary = spec.art
+	var r: float = float(a.r) * WHEEL_FILL
+	var bottom := int(ceil(float(a.cy) + r)) + 2
+	if bottom > img.get_height():
+		var big := Image.create(img.get_width(), bottom, false, Image.FORMAT_RGBA8)
+		big.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i.ZERO)
+		img = big
+	var wheel: Image = (load("res://art/wheel.png") as Texture2D).get_image()
+	if wheel.is_compressed():
+		wheel.decompress()
+	wheel.convert(Image.FORMAT_RGBA8)
+	var d := int(round(r * 2.0))
+	wheel.resize(d, d, Image.INTERPOLATE_LANCZOS)
+	# Ruedas detrás de la carrocería: se pintan en una capa y el camión encima
+	var under := Image.create(img.get_width(), img.get_height(), false, Image.FORMAT_RGBA8)
+	for x in a.arches:
+		under.blend_rect(wheel, Rect2i(0, 0, d, d), Vector2i(int(round(float(x) - r)), int(round(float(a.cy) - r))))
+	under.blend_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i.ZERO)
+	var t := ImageTexture.create_from_image(under)
+	_previews[spec.id] = t
+	return t
+
 static func wheelbase(spec: Dictionary) -> float:
 	var a: Dictionary = spec.art
 	return (a.front - a.rear) * ARCH_R_GAME / a.r

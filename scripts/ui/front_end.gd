@@ -173,7 +173,7 @@ func _add_parade() -> void:
 func _next_truck() -> void:
 	var spec := TruckDB.get_spec(SHOWCASE[_truck_i % SHOWCASE.size()])
 	_truck_i += 1
-	var tex := TruckDB.texture(spec)
+	var tex := TruckDB.preview(spec)
 	_truck_sprite.texture = tex
 	var h := 150.0
 	var w := h * tex.get_width() / tex.get_height()

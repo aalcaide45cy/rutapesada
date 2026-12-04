@@ -219,7 +219,7 @@ func _active_truck_card() -> Control:
 	p.add_child(vb)
 	vb.add_child(HudTheme.label("CAMIÓN ACTIVO", 12, HudTheme.INFO, HudTheme.FONT_BOLD))
 	var img := TextureRect.new()
-	img.texture = TruckDB.texture(spec)
+	img.texture = TruckDB.preview(spec)
 	img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	img.custom_minimum_size = Vector2(300, 120)
@@ -329,7 +329,7 @@ func _truck_tile(t: Dictionary) -> Control:
 	vb.offset_bottom = -6
 	b.add_child(vb)
 	var img := TextureRect.new()
-	img.texture = TruckDB.texture(t)
+	img.texture = TruckDB.preview(t)
 	img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	img.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -376,7 +376,7 @@ func _truck_detail(t: Dictionary, mode: String) -> Control:
 	vb.add_theme_constant_override("separation", 6)
 	p.add_child(vb)
 	var img := TextureRect.new()
-	img.texture = TruckDB.texture(t)
+	img.texture = TruckDB.preview(t)
 	img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	img.custom_minimum_size = Vector2(400, 190)

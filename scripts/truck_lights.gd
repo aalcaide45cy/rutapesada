@@ -45,7 +45,7 @@ func _radial() -> GradientTexture2D:
 	return _tex
 
 func _lamp(body: Node2D, key: String, pos: Vector2, size: Vector2, glow_col: Color, glow_scale := 0.6) -> void:
-	var p := Util.add_poly(body, Util.rect_points(size, pos), glow_col.darkened(0.6), 4)
+	var p := Util.add_poly(body, Util.rect_points(size, pos), _off_color(key, glow_col), 4)
 	if not lamps.has(key):
 		lamps[key] = []
 		glows[key] = []
@@ -60,10 +60,17 @@ func _lamp(body: Node2D, key: String, pos: Vector2, size: Vector2, glow_col: Col
 	glows[key].append(l)
 
 var TRUCK_POS := TRUCK
+## Camiones de la flota: el dibujo ya trae sus pilotos, así que apagadas las lámparas no se ven
+## (solo se encienden encima). Si no, quedan cuadros marrones flotando sobre la cabina.
+var hide_off := false
+
+func _off_color(key: String, c: Color) -> Color:
+	return Color(c, 0.0) if hide_off and not key.begins_with("t_") else c.darkened(0.6)
 
 func build(chassis: RigidBody2D, trailer_frame: RigidBody2D, truck_pos: Dictionary = {}) -> void:
 	if not truck_pos.is_empty():
 		TRUCK_POS = truck_pos
+		hide_off = true
 	_lamp(chassis, "head", TRUCK_POS.head, Vector2(6, 9), WHITE, 0.5)
 	_lamp(chassis, "front_ind", TRUCK_POS.front_ind, Vector2(5, 6), AMBER, 0.45)
 	for m in TRUCK_POS.markers:
@@ -103,7 +110,7 @@ func _lamp_set(key: String, on: bool, energy := 1.0) -> void:
 	if not lamps.has(key):
 		return
 	for p in lamps[key]:
-		p.color = glows[key][0].color if on else glows[key][0].color.darkened(0.6)
+		p.color = glows[key][0].color if on else _off_color(key, glows[key][0].color)
 	for l in glows[key]:
 		l.energy = energy if on else 0.0
 
