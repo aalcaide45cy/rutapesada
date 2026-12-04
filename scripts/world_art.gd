@@ -100,6 +100,10 @@ static func build_background(main: Node2D) -> void:
 	tint.night = night
 	tint.main = main
 	sky_layer.add_child(tint)
+	# Arte de los obstáculos de suspensión (se aplica cuando main.obstacles existe)
+	var oa := ObstacleArt.new()
+	oa.main = main
+	main.add_child(oa)
 	# Montañas lejanas y colinas con bosque (se repiten en horizontal)
 	tint.clouds = _clouds(main)
 	tint.forest = [
