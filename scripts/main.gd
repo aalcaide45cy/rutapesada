@@ -21,6 +21,12 @@ var spec := {}
 static var map := {}
 var loaded_once := false
 var job_closed := false
+# ---- Neumáticos y firme
+var tyre := "carretera"
+var tyre_lvl := 0
+var chains_owned := false
+var chains_on := false
+var surface := "asfalto"
 var job_time := 0.0
 var engine_samples: EngineSamples
 var pause_menu: CanvasLayer
@@ -77,6 +83,10 @@ func _ready() -> void:
 	env = WorldEnv.new()
 	add_child(env)
 	env.setup(cam)
+	env.rain_chance = clampf(float(map.get("rain", 0.25)) * 1.4, 0.0, 0.9)
+	if map.get("snow", false):
+		env.set_snow()
+	_setup_tyres(args)
 	sys = TruckSystems.new()
 	add_child(sys)
 	sys.setup(truck, env)
@@ -172,6 +182,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		sys.cycle_retarder()
 	elif event.is_action("diff_lock"):
 		sys.toggle_diff()
+	elif event.is_action("chains"):
+		_toggle_chains()
 	elif event.is_action("cruise"):
 		sys.toggle_cruise()
 	elif event.is_action("cruise_up"):
@@ -233,31 +245,7 @@ static var flat_test := false             # --plano: carretera llana para prueba
 func height_at(x: float) -> float:
 	if flat_test:
 		return GROUND_Y
-	var y := _raw_height(x)
-	# Bajo los puentes y en los montículos la calzada es llana (en rampa la cabina toca el
-	# tablero, y con la suspensión alta y limitada a 25 km/h no se puede coger impulso)
-	for bx in map.get("bridges", []) + map.get("mounds", []):
-		var d := absf(x - float(bx))
-		if d < 750.0:
-			var w := clampf((750.0 - d) / 450.0, 0.0, 1.0)
-			w = w * w * (3.0 - 2.0 * w)
-			y = lerpf(y, _raw_height(float(bx)), w)
-	return y
-
-func _raw_height(x: float) -> float:
-	var y := GROUND_Y
-	var length: float = map.get("length", 10200.0)
-	var amp: float = map.get("amp", 1.0)
-	var fq: float = map.get("freq", 1.0)
-	var ph: float = map.get("phase", 0.0)
-	var a := 1300.0
-	var b := length - 2300.0
-	if x > a and x < b:
-		var t := clampf(minf(x - a, b - x) / 700.0, 0.0, 1.0)
-		t = t * t * (3.0 - 2.0 * t)
-		var h := sin((x - a) * 0.0021 * fq + ph) * 120.0 - sin(ph) * 120.0 + sin((x - a) * 0.0061 * fq + 1.3 + ph) * 22.0 + sin(x * 0.017) * 2.5
-		y -= h * t * amp
-	return y
+	return GROUND_Y - MapDB.rise(map, x)
 
 func _build_terrain() -> void:
 	var pts := PackedVector2Array()
@@ -469,6 +457,9 @@ func load_cargo() -> void:
 	var mass := 0.6
 	if not job.is_empty():
 		mass = clampf(float(job.crate_t) / Truck.TONS_PER_MASS, 0.3, 2.2)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--carga="):  # pruebas: toneladas totales de carga
+			mass = clampf(float(a.substr(8)) / CRATES_PER_LOAD / Truck.TONS_PER_MASS, 0.3, 2.2)
 	for row in rows:
 		for cx in cols:
 			_spawn_crate(trailer.bed.to_global(Vector2(cx, row)), trailer.bed.global_rotation, mass)
@@ -577,16 +568,21 @@ func _physics_process(delta: float) -> void:
 	sys.horn = Input.is_action_pressed("horn") and (sys.contact or truck.engine_running)
 	sys.air_horn = Input.is_action_pressed("air_horn") and truck.air[1] > 1.0
 	throttle = sys.update(delta, throttle, brake)
+	if chains_on:
+		var cap := Tyres.CHAINS_KMH * TruckSystems.PX_PER_KMH
+		truck.speed_cap = cap if truck.speed_cap <= 0.0 else minf(truck.speed_cap, cap)
 	truck.train_mass = _train_mass()
 	truck.drive(throttle, brake, sys.fuel > 0.0, delta)
 	_update_coupling(delta)
-	# Asfalto mojado: menos agarre
-	var ground: float = map.get("grip", 1.4)
-	var wet := lerpf(1.0, 0.68, env.wetness)
+	# Agarre de cada rueda según el firme que pisa, el neumático montado, las cadenas y el agua
+	surface = MapDB.surface_at(map, truck.chassis.global_position.x)
 	for w in truck.wheels:
-		w.physics_material_override.friction = truck.tyre_friction * ground / 1.4 * wet
+		var sf := MapDB.surface_at(map, w.global_position.x)
+		w.physics_material_override.friction = Tyres.friction(sf, tyre, tyre_lvl, chains_on, env.wetness)
 	for w in trailer.wheels:
-		w.physics_material_override.friction = ground * wet
+		var sf2 := MapDB.surface_at(map, w.global_position.x)
+		w.physics_material_override.friction = Tyres.friction(sf2, "mixto", 0, false, env.wetness)
+	truck.roll_res = Tyres.roll(surface, tyre)
 	# Remolque: frena con el camión; si está suelto, su freno de emergencia queda echado
 	if is_instance_valid(hitch_joint):
 		trailer.apply_brake(clampf(truck.air_min() / Truck.AIR_WARN, 0.25, 1.0) if truck.braking else (1.0 if truck.spring_brake else 0.0), delta)
@@ -682,6 +678,10 @@ func _process(delta: float) -> void:
 	hud_vals["trailer"].text = "enganchado" if on else "SUELTO"
 	hud_vals["trailer"].add_theme_color_override("font_color", HudTheme.INK if on else HudTheme.WARN)
 	hud_vals["tilt"].text = "%d°" % int(absf(trailer.bed_tilt_deg()))
+	hud_vals["surf"].text = Tyres.SURFACES[surface].name
+	hud_vals["tyre"].text = Tyres.TYPES[tyre].name.get_slice(" ", 0) + (" + cadenas" if chains_on else "")
+	var k: float = float(Tyres.TYPES[tyre].k.get(surface, 1.0)) * (Tyres.CHAINS_K.get(surface, 1.0) if chains_on else 1.0)
+	hud_vals["tyre"].add_theme_color_override("font_color", HudTheme.BAD if k < 0.5 else (HudTheme.WARN if k < 0.75 else HudTheme.INK))
 	if msg_time > 0.0:
 		msg_time -= delta
 		msg_panel.modulate.a = clampf(msg_time * 2.0, 0.0, 1.0)
@@ -731,7 +731,7 @@ func _build_hud() -> void:
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 0)
 	vb.add_child(grid)
-	for k in [["dist", "Recorrido"], ["load", "Carga"], ["deliv", "Entregadas"], ["lost", "Perdidas"], ["trailer", "Remolque"], ["tilt", "Basculante"]]:
+	for k in [["dist", "Recorrido"], ["load", "Carga"], ["deliv", "Entregadas"], ["lost", "Perdidas"], ["trailer", "Remolque"], ["tilt", "Basculante"], ["surf", "Firme"], ["tyre", "Neumáticos"]]:
 		grid.add_child(HudTheme.label(k[1], 13, HudTheme.INK_DIM))
 		hud_vals[k[0]] = HudTheme.label("", 14, HudTheme.INK, HudTheme.FONT_SEMI)
 		grid.add_child(hud_vals[k[0]])
@@ -838,6 +838,9 @@ func _refresh_legend() -> void:
 # ---------------------------------------------------------------- autopilot (demo / tests)
 func _autopilot(delta: float) -> Array:
 	ap_timer += delta
+	if test_log and sim_time > 300.0:
+		print("AUTOPILOT ATASCADO t=%.1f x=%.0f" % [sim_time, truck.chassis.global_position.x])
+		get_tree().quit()
 	match ap_state:
 		"load":
 			if ap_timer > 1.0 and truck.air_min() > Truck.AIR_SPRING + 0.3:
@@ -849,9 +852,18 @@ func _autopilot(delta: float) -> Array:
 				ap_state = "stop"; ap_timer = 0.0
 			else:
 				var v := truck.speed()
+				# Como haría un conductor: 4x4 en barro, nieve o arena; bloqueo en el barro a poca velocidad
+				truck.awd = truck.awd_capable and surface in ["barro", "nieve", "arena"]
+				# …y el bloqueo en barro, o en cualquier firme suelto en cuanto una rueda patina
+				var slipping := false
+				for w in truck.wheels:
+					if absf(w.angular_velocity) * Truck.WHEEL_R > absf(v) * 1.3 + 40.0:
+						slipping = true
+				truck.diff_lock = absf(v) < 300.0 and (surface == "barro" or (slipping and surface != "asfalto"))
 				if not "--nosusp" in OS.get_cmdline_user_args():
 					truck.susp_target = obstacles.suggested_susp(truck.chassis.global_position.x + 160.0, trailer.frame.global_position.x - 140.0)
 				var vmax := 520.0 if hinge_x < PAD_ZONE.x - 900.0 else 220.0
+				vmax = minf(vmax, obstacles.approach_limit(truck.chassis.global_position.x + 160.0))
 				var sl := truck.susp_speed_limit()
 				if sl > 0.0:
 					vmax = minf(vmax, sl * PX_PER_M / 3.6 - 20.0)
@@ -896,8 +908,9 @@ func _setup_job() -> void:
 	var length: float = map.get("length", 10200.0)
 	WORLD_X = Vector2(-900, length)
 	PAD_ZONE = Vector2(length - 1950.0, length - 1250.0)
+	WorldArt.set_theme(map.get("theme", "mixed"), map.get("surface", "tierra"))
 	match map.get("theme", "mixed"):
-		"forest":
+		"forest", "snow", "mud":
 			WorldArt.DESERT_A = 1.0e6
 			WorldArt.DESERT_B = 1.0e6 + 700.0
 		"desert":
@@ -906,6 +919,33 @@ func _setup_job() -> void:
 		_:
 			WorldArt.DESERT_A = 4300.0
 			WorldArt.DESERT_B = 5000.0
+
+## Neumáticos del camión: de la partida, o en pruebas el recomendado del mapa (o --tyre=, --cadenas).
+func _setup_tyres(args: PackedStringArray) -> void:
+	if Game.has_game() and not job.is_empty():
+		var ts := Game.active_tyres()
+		tyre = ts.fit
+		chains_owned = ts.chains
+	else:
+		tyre = map.get("tyre_rec", "carretera")
+		chains_owned = true
+		for a in args:
+			if a.begins_with("--tyre="):
+				tyre = a.substr(7)
+	tyre_lvl = int(_upgrades().get("neumaticos", 0))
+	chains_on = "--cadenas" in args
+	if map.get("surface", "") == "nieve" and not Game.has_game() and tyre != "invierno" and "--sin-cadenas" not in args:
+		chains_on = true
+
+func _toggle_chains() -> void:
+	if not chains_owned:
+		show_msg("Este camión no tiene cadenas (se compran en el Taller)")
+		return
+	if absf(truck.speed()) > 3.0:
+		show_msg("Para el camión para poner o quitar las cadenas")
+		return
+	chains_on = not chains_on
+	show_msg(("Cadenas puestas: máx. %d km/h" % int(Tyres.CHAINS_KMH)) if chains_on else "Cadenas quitadas")
 
 func _upgrades() -> Dictionary:
 	return Game.active_upgrades() if Game.has_game() else {}

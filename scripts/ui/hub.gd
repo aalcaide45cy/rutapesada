@@ -160,7 +160,7 @@ func _build_jobs() -> void:
 	for m in MapDB.MAPS:
 		var open := MapDB.unlocked(m, lvl)
 		var b := Button.new()
-		UiKit.style_button(b, 18, m.id == _sel_map)
+		UiKit.style_button(b, 16, m.id == _sel_map)
 		b.text = ("%s" % m.name) if open else ("🔒 %s · nivel %d" % [m.name, int(m.level)])
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.disabled = not open
@@ -172,7 +172,7 @@ func _build_jobs() -> void:
 	if not MapDB.unlocked(m, lvl):
 		m = MapDB.MAPS[0]
 		_sel_map = m.id
-	var desc := HudTheme.label(m.desc, 15, HudTheme.INK_DIM)
+	var desc := HudTheme.label(m.desc, 14, HudTheme.INK_DIM)
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.custom_minimum_size = Vector2(320, 0)
 	maps.add_child(desc)
@@ -181,13 +181,16 @@ func _build_jobs() -> void:
 		facts.append("%d montículo(s)" % m.mounds.size())
 	if not m.bridges.is_empty():
 		facts.append("%d puente(s) bajo(s)" % m.bridges.size())
-	if m.get("awd_only", false):
-		facts.append("barro: tracción total")
 	facts.append("paga ×%.1f" % float(m.pay))
-	var fl := HudTheme.label(" · ".join(facts), 14, HudTheme.INK_FAINT)
+	var fl := HudTheme.label(" · ".join(facts), 13, HudTheme.INK_FAINT)
 	fl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	fl.custom_minimum_size = Vector2(320, 0)
 	maps.add_child(fl)
+	# Requisitos de la zona (firme, neumáticos, tracción y potencia por tonelada)
+	var rq := HudTheme.label("• " + MapDB.req_text(m).replace(" · ", "\n• "), 13, HudTheme.WARN)
+	rq.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rq.custom_minimum_size = Vector2(320, 0)
+	maps.add_child(rq)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	maps.add_child(spacer)
@@ -222,11 +225,13 @@ func _active_truck_card() -> Control:
 	img.texture = TruckDB.preview(spec)
 	img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	img.custom_minimum_size = Vector2(300, 120)
+	img.custom_minimum_size = Vector2(300, 72)
 	vb.add_child(img)
 	var st := TruckDB.effective_stats(spec, Game.active_upgrades())
-	vb.add_child(HudTheme.label(spec.name, 19, HudTheme.INK, HudTheme.FONT_SEMI))
-	vb.add_child(HudTheme.label("%d CV · %s · %d t de carga · suspensión %d–%d" % [st.hp, spec.drive, st.max_load_t, int(st.susp_min), int(st.susp_max)], 14, HudTheme.INK_DIM))
+	vb.add_child(HudTheme.label(spec.name, 18, HudTheme.INK, HudTheme.FONT_SEMI))
+	vb.add_child(HudTheme.label("%d CV · %s · %d t de carga · suspensión %d–%d" % [st.hp, spec.drive, st.max_load_t, int(st.susp_min), int(st.susp_max)], 13, HudTheme.INK_DIM))
+	var ts := Game.active_tyres()
+	vb.add_child(HudTheme.label("Neumáticos: %s%s" % [Tyres.TYPES[ts.fit].name, " · con cadenas" if ts.chains else ""], 13, HudTheme.INK_DIM))
 	var dmg := float(Game.data.owned.get(spec.id, {}).get("damage", 0.0))
 	if dmg > 1.0:
 		vb.add_child(HudTheme.label("Daños: %d %% (repara en el Taller)" % int(dmg), 14, HudTheme.WARN))
@@ -234,7 +239,7 @@ func _active_truck_card() -> Control:
 	return p
 
 func _job_card(job: Dictionary, spec: Dictionary, up: Dictionary) -> Control:
-	var fails := JobBoard.failed_reqs(job, spec, up)
+	var fails := JobBoard.failed_reqs(job, spec, up, Game.active_tyres())
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", HudTheme.panel(10, 14.0, HudTheme.GOOD if fails.is_empty() else HudTheme.BAD))
 	var hb := HBoxContainer.new()
@@ -398,6 +403,8 @@ func _truck_detail(t: Dictionary, mode: String) -> Control:
 	var tags: PackedStringArray = []
 	tags.append("tracción total" if TruckDB.is_awd(t) else "sin tracción total")
 	tags.append("suspensión alta ✓" if TruckDB.can_go_high(st) else "no sube a suspensión alta")
+	var tfit: String = Game.tyre_state(t.id).fit if Game.owns(t.id) else Tyres.default_for(t)
+	tags.append("neum. " + Tyres.TYPES[tfit].name.to_lower())
 	vb.add_child(HudTheme.label(" · ".join(tags), 14, HudTheme.INK_DIM))
 	if mode == "dealer":
 		if Game.owns(t.id):
@@ -478,9 +485,13 @@ func _build_shop() -> void:
 	var p := UiKit.panel(12, 16.0)
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.add_child(p)
+	var shop_sc := ScrollContainer.new()
+	shop_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	p.add_child(shop_sc)
 	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_theme_constant_override("separation", 10)
-	p.add_child(vb)
+	shop_sc.add_child(vb)
 	vb.add_child(UiKit.title("TALLER · %s" % spec.name, 24))
 	var dmg := float(Game.data.owned[id].get("damage", 0.0))
 	var rep := HBoxContainer.new()
@@ -514,6 +525,63 @@ func _build_shop() -> void:
 				_show_tab("shop"), 16)
 			b.disabled = Game.money() < cost
 			row.add_child(b)
+	_tyre_section(vb, id, spec)
+
+## Juegos de neumáticos (uno por tipo; montar uno comprado es gratis) y cadenas.
+func _tyre_section(vb: VBoxContainer, id: String, spec: Dictionary) -> void:
+	vb.add_child(HSeparator.new())
+	vb.add_child(UiKit.title("NEUMÁTICOS", 20))
+	var abbr := {"asfalto": "Asfalto", "tierra": "Tierra", "arena": "Arena", "nieve": "Nieve", "barro": "Barro"}
+	var head := "Agarre en cada firme (100 = carretera en asfalto seco)"
+	vb.add_child(HudTheme.label(head, 13, HudTheme.INK_FAINT))
+	var ts := Game.tyre_state(id)
+	for type in Tyres.ORDER:
+		var info: Dictionary = Tyres.TYPES[type]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		vb.add_child(row)
+		var txt := VBoxContainer.new()
+		txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(txt)
+		txt.add_child(HudTheme.label(info.name + ("  · MONTADO" if ts.fit == type else ""), 17, HudTheme.GOOD if ts.fit == type else HudTheme.INK, HudTheme.FONT_SEMI))
+		txt.add_child(HudTheme.label(info.desc, 13, HudTheme.INK_DIM))
+		var parts: PackedStringArray = []
+		for sf in Tyres.SURFACES:
+			parts.append("%s %d" % [abbr[sf], roundi(Tyres.rating(sf, type) * 100.0)])
+		txt.add_child(HudTheme.label(" · ".join(parts), 13, HudTheme.INK_FAINT))
+		if ts.fit == type:
+			row.add_child(HudTheme.label("EN USO", 15, HudTheme.GOOD, HudTheme.FONT_BOLD))
+		elif type in ts.have:
+			row.add_child(UiKit.button("Montar (gratis)", func():
+				Game.buy_tyre(id, type)
+				toast("Neumáticos %s montados" % info.name.to_lower(), true)
+				_show_tab("shop"), 15))
+		else:
+			var cost := Tyres.price(spec, type)
+			var b := UiKit.button("Comprar · %s" % UiKit.money_text(cost), func():
+				var err := Game.buy_tyre(id, type)
+				toast("Neumáticos %s montados" % info.name.to_lower() if err == "" else err, err == "")
+				_show_tab("shop"), 15)
+			b.disabled = Game.money() < cost
+			row.add_child(b)
+	var crow := HBoxContainer.new()
+	crow.add_theme_constant_override("separation", 12)
+	vb.add_child(crow)
+	var ctxt := VBoxContainer.new()
+	ctxt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	crow.add_child(ctxt)
+	ctxt.add_child(HudTheme.label("Cadenas para nieve", 17, HudTheme.INK, HudTheme.FONT_SEMI))
+	ctxt.add_child(HudTheme.label("Se ponen y quitan parado (tecla %s). En nieve agarran muchísimo; máx. %d km/h y en asfalto agarran menos." % [Settings.keys_text("chains"), int(Tyres.CHAINS_KMH)], 13, HudTheme.INK_DIM))
+	if ts.chains:
+		crow.add_child(HudTheme.label("EN EL CAMIÓN", 15, HudTheme.GOOD, HudTheme.FONT_BOLD))
+	else:
+		var cc := Tyres.chains_price(spec)
+		var cb := UiKit.button("Comprar · %s" % UiKit.money_text(cc), func():
+			var err := Game.buy_chains(id)
+			toast("Cadenas compradas" if err == "" else err, err == "")
+			_show_tab("shop"), 15)
+		cb.disabled = Game.money() < cc
+		crow.add_child(cb)
 
 # ---------------------------------------------------------------- mensajes
 func _popup(title_: String, body: String, buttons: Array = []) -> void:

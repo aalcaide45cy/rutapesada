@@ -370,7 +370,7 @@ func _display(r: Rect2, powered: bool) -> void:
 	var amb := "%d °C" % int(env.ambient_c()) if env else ""
 	_text_r(Vector2(x0 + rw - 9, y0 + 16), amb, 13, ink, HudTheme.FONT_SEMI)
 	if env and env.rain > 0.1:
-		_text(Vector2(x0 + rw * 0.5, y0 + 11), "LLUVIA", 10, HudTheme.INFO, HudTheme.FONT_SEMI)
+		_text(Vector2(x0 + rw * 0.5, y0 + 11), "NIEVE" if env.snow else "LLUVIA", 10, HudTheme.INFO, HudTheme.FONT_SEMI)
 	draw_line(Vector2(x0 + 6, y0 + 22), Vector2(x0 + rw - 6, y0 + 22), Color(1, 1, 1, 0.1), 1.0)
 
 	# Marcha: recuadro con modo (A/M), número grande e indicadores de rango

@@ -57,8 +57,36 @@ static func desert_k(x: float) -> float:
 # pole.png (192x674): aisladores en lo alto
 const POLE_INSULATORS := [Vector2(21, 10), Vector2(96, 4), Vector2(172, 10)]
 
+## Paisaje del mapa: sustituye texturas del "bosque" por las de nieve, barro o asfalto
+## (p. ej. {"road.png": "themes/snow_road.webp"}). Lo rellena main.gd según el mapa.
+static var OVERRIDES := {}
+## Tinte de árboles, arbustos y piedras sueltas, y proporción de pinos (en nieve hay menos y
+## más pálidos; el bosque nevado ya está en el fondo).
+static var PROP_TINT := Color.WHITE
+static var PINE_CHANCE := 0.55
+
 static func tex(name: String) -> Texture2D:
-	return load(ART + name)
+	return load(ART + OVERRIDES.get(name, name))
+
+static func set_theme(theme: String, road: String) -> void:
+	OVERRIDES = {}
+	PROP_TINT = Color.WHITE
+	PINE_CHANCE = 0.55
+	match theme:
+		"snow":
+			for k in ["road.png:snow_road.webp", "soil.jpg:snow_soil.jpg", "hills.png:snow_hills.webp",
+					"forest.png:snow_forest.webp", "far.png:snow_far.webp", "sky.jpg:snow_sky.jpg"]:
+				OVERRIDES[k.get_slice(":", 0)] = "themes/" + k.get_slice(":", 1)
+			PROP_TINT = Color(0.82, 0.88, 0.98)
+			PINE_CHANCE = 0.3
+		"mud":
+			for k in ["road.png:mud_road.webp", "soil.jpg:mud_soil.jpg", "forest.png:mud_forest.webp"]:
+				OVERRIDES[k.get_slice(":", 0)] = "themes/" + k.get_slice(":", 1)
+			OVERRIDES["sky.jpg"] = "sky_rain.jpg"
+			PROP_TINT = Color(0.78, 0.8, 0.72)
+			PINE_CHANCE = 0.2
+	if road == "asfalto" and theme in ["forest", "mixed"]:
+		OVERRIDES["road.png"] = "themes/asphalt_road.webp"
 
 static func sprite(parent: Node, texture: Texture2D, z: int, region := Rect2i()) -> Sprite2D:
 	var s := Sprite2D.new()
@@ -197,10 +225,12 @@ class SkyTint extends Node:
 static func _parallax(main: Node2D, t: Texture2D, k: float, scroll: Vector2, top_y: float, z: int) -> Parallax2D:
 	var p := Parallax2D.new()
 	p.scroll_scale = scroll
-	p.repeat_size = Vector2(t.get_width() * k, 0)
 	p.repeat_times = 3
 	p.z_index = z
 	main.add_child(p)
+	# Las capas se diseñaron a 2150 px de ancho: otras resoluciones se escalan a ese tamaño
+	k *= 2150.0 / t.get_width()
+	p.repeat_size = Vector2(t.get_width() * k, 0)
 	var s := sprite(p, t, 0)
 	s.scale = Vector2(k, k)
 	s.position = Vector2(-t.get_width() * k * 0.5, top_y)
@@ -310,19 +340,19 @@ static func scatter_props(main: Node2D, height_at: Callable, from_x: float, to_x
 		if rng.randf() < desert_k(x):
 			_desert_prop(main, rng, x, gy, height_at, roll)
 			continue
-		if roll < 0.55:
+		if roll < PINE_CHANCE:
 			var reg: Rect2i = PINES[rng.randi() % PINES.size()]
 			var h := rng.randf_range(260.0, 430.0) * reg.size.y / 733.0 + 120.0
-			prop(main, pines, reg, Vector2(x, gy + 6), h, -8, rng.randf() < 0.5, Color(0.86, 0.9, 0.88))
-		elif roll < 0.7:
+			prop(main, pines, reg, Vector2(x, gy + 6), h, -8, rng.randf() < 0.5, Color(0.86, 0.9, 0.88) * PROP_TINT)
+		elif roll < PINE_CHANCE + 0.15:
 			var reg2: Rect2i = TREES[rng.randi() % TREES.size()]
-			prop(main, props, reg2, Vector2(x, gy + 6), rng.randf_range(200.0, 280.0), -8, rng.randf() < 0.5, Color(0.9, 0.92, 0.9))
+			prop(main, props, reg2, Vector2(x, gy + 6), rng.randf_range(200.0, 280.0), -8, rng.randf() < 0.5, Color(0.9, 0.92, 0.9) * PROP_TINT)
 		# Arbustos y piedras en primer término del arcén (detrás del camión)
 		if rng.randf() < 0.6:
 			var bx := x + rng.randf_range(-90.0, 90.0)
 			var list: Array = BUSHES if rng.randf() < 0.65 else ROCKS
 			var reg3: Rect2i = list[rng.randi() % list.size()]
-			prop(main, props, reg3, Vector2(bx, height_at.call(bx) + 5), reg3.size.y * rng.randf_range(0.35, 0.55), -4, rng.randf() < 0.5)
+			prop(main, props, reg3, Vector2(bx, height_at.call(bx) + 5), reg3.size.y * rng.randf_range(0.35, 0.55), -4, rng.randf() < 0.5, PROP_TINT)
 
 ## Cactus, árboles secos, rocas rojas, salvia y rodadoras.
 static func _desert_prop(main: Node2D, rng: RandomNumberGenerator, x: float, gy: float, height_at: Callable, roll: float) -> void:

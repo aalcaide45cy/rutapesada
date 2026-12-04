@@ -208,6 +208,48 @@ func buy_upgrade(id: String, u: String) -> String:
 	save()
 	return ""
 
+# ---------------------------------------------------------------- neumáticos
+## {"have": [tipos comprados], "fit": tipo montado, "chains": tiene cadenas}
+func tyre_state(id: String) -> Dictionary:
+	var t: Dictionary = data.get("owned", {}).get(id, {})
+	if t.is_empty():
+		var d := Tyres.default_for(TruckDB.get_spec(id))
+		return {"have": [d], "fit": d, "chains": false}
+	if not t.has("tyres"):
+		var d := Tyres.default_for(TruckDB.get_spec(id))
+		t.tyres = {"have": [d], "fit": d, "chains": false}
+	return t.tyres
+
+func active_tyres() -> Dictionary:
+	return tyre_state(data.get("active", START_TRUCK))
+
+func buy_tyre(id: String, type: String) -> String:
+	var ts := tyre_state(id)
+	if type in ts.have:
+		ts.fit = type
+		save()
+		return ""
+	var cost := Tyres.price(TruckDB.get_spec(id), type)
+	if money() < cost:
+		return "No tienes dinero suficiente"
+	data.money = money() - cost
+	ts.have.append(type)
+	ts.fit = type
+	save()
+	return ""
+
+func buy_chains(id: String) -> String:
+	var ts := tyre_state(id)
+	if ts.chains:
+		return "Ya tiene cadenas"
+	var cost := Tyres.chains_price(TruckDB.get_spec(id))
+	if money() < cost:
+		return "No tienes dinero suficiente"
+	data.money = money() - cost
+	ts.chains = true
+	save()
+	return ""
+
 # ---------------------------------------------------------------- encargos
 func start_job(job: Dictionary) -> void:
 	current_job = job.duplicate(true)

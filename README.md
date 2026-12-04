@@ -8,11 +8,25 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
   comprar, mejorar y salir.
 - **Base**: tablón de **encargos** por zona, **concesionario** con 50 camiones en 5 clases
   (regional ligera, larga distancia, morro largo, todoterreno de obra y gran tonelaje), **garaje** (elegir y
-  vender) y **taller** (reparar y 7 mejoras de 3 niveles: motor, caja, neumáticos, suspensión, frenos,
-  depósito y chasis).
-- **4 zonas**: Valle Verde (nivel 1), Travesía del Cañón (3), Cañón Rojo (7) y Cantera del Norte (11, solo
-  tracción total). Algunos encargos piden carga mínima, suspensión alta (montículos), baja (puentes),
-  tracción total o potencia: no todos los camiones sirven para todo.
+  vender) y **taller** (reparar, 7 mejoras de 3 niveles: motor, caja, compuesto de neumáticos, suspensión,
+  frenos, depósito y chasis; y **neumáticos y cadenas**).
+- **6 zonas**, cada una con su firme, su rampa máxima y sus requisitos:
+
+| Zona | Nivel | Firme | Rampa máx. | Requisitos |
+|---|---|---|---|---|
+| Valle Verde | 1 | asfalto | 8 % | 7 CV/t · recomendado carretera |
+| Travesía del Cañón | 3 | tierra y arena | 18 % | 8 CV/t · recomendado mixto |
+| Cañón Rojo | 6 | arena | 17 % | 9 CV/t · recomendado todoterreno |
+| Puerto de Sierra Blanca | 8 | nieve y hielo | 14 % | 10 CV/t · obligatorio invierno o cadenas |
+| Cantera del Norte | 11 | tierra | 23 % | 11 CV/t · tracción total obligatoria |
+| Marismas del Lodo | 14 | barro | 13 % | 11 CV/t · tracción total y todoterreno obligatorios |
+
+  Los CV por tonelada cuentan el peso total del conjunto (tractora + remolque de 7 t + carga), así que un encargo
+  más pesado pide más motor. Además hay montículos (suspensión alta) y puentes bajos (suspensión baja).
+- **Neumáticos**: carretera, mixto (M+S), todoterreno (tacos) e invierno. Cada uno tiene un agarre y una
+  resistencia a la rodadura distintos en cada firme (una banda lisa se hunde en barro y arena; los tacos ruedan
+  peor en asfalto), y la lluvia resta más agarre en asfalto que en tierra. Las **cadenas** (tecla 8, solo
+  parado) dan mucho agarre en nieve, limitan a 40 km/h y en asfalto agarran menos.
 - Dinero, experiencia y niveles; penalización por cajas perdidas, retrasos o abandonar; extra por llegar a tiempo.
 - Cada camión tiene sus estadísticas reales de juego (potencia, par, marchas, peso, carga, suspensión,
   depósito, consumo, resistencia, tracción) que cambian cómo se conduce.
@@ -50,6 +64,7 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
 | 4 | Tracción 4x4 / 4x2 |
 | 5 | Bloqueo de diferencial |
 | G | Reductora (parado) |
+| 8 | Poner / quitar cadenas (parado) |
 
 **Crucero**
 
@@ -175,15 +190,16 @@ Cada caja entregada da $40; las que se caen por el camino se pierden.
 - `scripts/options_menu.gd` – menú de opciones (Esc).
 
 Todo se construye por código, así que es fácil ajustar números (par motor, rigidez de muelles, pendientes del
-terreno en `height_at()`, pago por caja, etc.).
+terreno en `MapDB.rise()`, pago por caja, etc.).
 
 - `scripts/truck_db.gd` – los 50 camiones (estadísticas, arte, mejoras); `scripts/game/` – partida (`game_state.gd`),
   zonas (`map_db.gd`) y encargos (`job_board.gd`); `scripts/ui/` – pantalla de inicio, base y pausa.
 
 Extra para pruebas (la escena principal es el menú, así que se lanza `main.tscn` directamente):
 `godot --headless --fixed-fps 120 res://main.tscn -- --autopilot --log` hace un recorrido automático
-(cargar, conducir y descargar). Con `--map=valle|travesia|canon|cantera` y `--truck=<id>` se prueba un camión
-en una zona. `godot res://front.tscn -- --tour=<carpeta>` recorre todas las pantallas y guarda capturas.
+(cargar, conducir y descargar). Con `--map=valle|travesia|canon|sierra|cantera|ribera` y `--truck=<id>` se
+prueba un camión en una zona; `--tyre=carretera|mixto|todoterreno|invierno` elige neumático (por defecto el
+recomendado), `--cadenas` / `--sin-cadenas` y `--carga=<t>` la carga total. `godot res://front.tscn -- --tour=<carpeta>` recorre todas las pantallas y guarda capturas.
 Pruebas de física: `--phys` (aceleración, frenada y cabeceo; con `--plano` y `--cargado`).
 Opciones de prueba: `--awd`, `--low`, `--susp=30..64`, `--menu`, `--hora=22`, `--lluvia`, `--luces`, `--flow` (prueba de arranque y re-enganche).
 

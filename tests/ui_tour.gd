@@ -19,7 +19,7 @@ func shot(name_: String) -> void:
 	if DisplayServer.get_name() == "headless":
 		print("SHOT (sin pantalla) ", name_)
 		return
-	await RenderingServer.frame_post_draw
+	# Sin esperar: la imagen es el último fotograma dibujado (antes del cambio que sigue a la captura)
 	get_viewport().get_texture().get_image().save_png(dir + "/" + name_ + ".png")
 	print("SHOT ", name_)
 
@@ -50,12 +50,17 @@ func _process(delta: float) -> void:
 				Game.data.owned[truck_id] = {"up": {}, "km": 0.0, "damage": 0.0}
 				Game.data.active = truck_id
 				Game.data.xp = 99999
+				Game.data.money = 200000
+				Game.buy_tyre(truck_id, "invierno")
 			get_tree().change_scene_to_file("res://hub.tscn"); step += 1; t = 0
 		6:
 			if t > 1.2: shot("05_base_bienvenida"); step += 1; t = 0
 		7:
 			for c in sc.get_children():
 				if c is ColorRect and c.get_child_count() > 0: c.queue_free()
+			if truck_id != "":
+				sc._sel_map = "sierra"
+				sc._show_tab("jobs")
 			step += 1; t = 0
 		8:
 			if t > 0.6: shot("06_encargos"); sc._show_tab("dealer"); step += 1; t = 0
@@ -64,7 +69,16 @@ func _process(delta: float) -> void:
 		10:
 			if t > 0.8: shot("08_concesionario_pesados"); sc._show_tab("shop"); step += 1; t = 0
 		11:
-			if t > 0.8: shot("09_taller"); sc._show_tab("garage"); step += 1; t = 0
+			if t > 0.8:
+				shot("09_taller")
+				for sv in sc.find_children("*", "ScrollContainer", true, false):
+					if sv.is_visible_in_tree(): sv.scroll_vertical = 100000
+				step = 30; t = 0
+		30:
+			if t > 0.6:
+				shot("09b_neumaticos")
+				if "--tour-hasta-taller" in OS.get_cmdline_user_args(): get_tree().quit(); return
+				sc._show_tab("garage"); step = 12; t = 0
 		12:
 			if t > 0.8:
 				shot("10_garaje")
@@ -76,9 +90,9 @@ func _process(delta: float) -> void:
 				for c in sc.get_children():
 					if c is OptionsMenu: c.queue_free()
 				# Primer encargo que pueda hacer el camión activo
-				var m: String = "valle" if truck_id == "" else "travesia"
+				var m: String = "valle" if truck_id == "" else "sierra"
 				for j in Game.data.board[m]:
-					if JobBoard.failed_reqs(j, Game.active_spec(), Game.active_upgrades()).is_empty():
+					if JobBoard.failed_reqs(j, Game.active_spec(), Game.active_upgrades(), Game.active_tyres()).is_empty():
 						sc._accept(j)
 						break
 				step += 1; t = 0

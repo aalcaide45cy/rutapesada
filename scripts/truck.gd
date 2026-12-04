@@ -16,7 +16,7 @@ const WHEEL_R := 24.0
 const AIR_TORQUE := 20000.0
 const BRAKE_T := 24000.0             # par de freno por rueda (a plena presión)
 const LOCK_SPIN := 1.2               # rad/s: por debajo, el freno bloquea la rueda del todo
-const ROLL_RES := 0.006              # resistencia a la rodadura (fracción del peso)
+const ROLL_RES := 0.006              # resistencia a la rodadura en asfalto (fracción del peso)
 const AERO := 0.00011                # resistencia del aire (· v²)
 const DRIVE_REACTION := 0.55         # parte del par motriz que levanta el morro (anti-squat del eje)
 const BRAKE_REACTION := 0.85         # parte del par de freno que hunde el morro (anti-dive)
@@ -75,6 +75,7 @@ var wheel_x: Array = WHEEL_X.duplicate()
 var hitch_local := HITCH_LOCAL
 var awd_capable := true
 var chassis_mass := 4.0
+var roll_res := ROLL_RES           # la pone main.gd según el firme y el neumático
 var visual_rear_x: float = WHEEL_X[0]
 const MIN_PHYS_WB := 165.0
 var tyre_friction := 1.4
@@ -366,7 +367,7 @@ func _force_for(g: int, r: float) -> float:
 ## Fuerza que hace falta para mantener la velocidad: pendiente + rodadura + aire.
 func _force_needed(v: float) -> float:
 	var slope := -sin(chassis.rotation) * signf(v if absf(v) > 1.0 else 1.0)
-	return train_mass * G * (slope + ROLL_RES) + AERO * v * v
+	return train_mass * G * (slope + roll_res) + AERO * v * v
 
 ## Marcha de salida: la más larga que aún da una aceleración decente con esta carga y pendiente.
 func start_gear() -> int:
@@ -683,7 +684,7 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 	# Rodadura + aire
 	var vel := chassis.linear_velocity
 	if vel.length() > 1.0:
-		var drag := ROLL_RES * train_mass * G + AERO * vel.length_squared()
+		var drag := roll_res * train_mass * G + AERO * vel.length_squared()
 		chassis.apply_central_force(-vel.normalized() * minf(drag, vel.length() * chassis.mass * 20.0))
 	if throttle > 0.0 and not grounded():
 		chassis.apply_torque((1.0 if r >= 0.0 else -1.0) * throttle * AIR_TORQUE)

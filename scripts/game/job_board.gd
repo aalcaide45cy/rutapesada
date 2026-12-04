@@ -51,10 +51,9 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 		"high_susp": not m.mounds.is_empty(),
 		"low_susp": not m.bridges.is_empty(),
 		"awd": m.get("awd_only", false) or (weight > 24.0 and rng.randf() < 0.4),
-		"min_hp": 0,
+		"min_hp_t": float(m.get("min_hp_t", 7.0)),
+		"tyres": m.get("tyres_req", []).duplicate(),
 	}
-	if weight > 20.0:
-		req.min_hp = int(snappedf(300.0 + weight * 9.0, 10.0))
 	var reward := (900.0 + weight * 110.0) * float(m.pay) * float(c[4])
 	reward *= rng.randf_range(0.9, 1.15)
 	var limit := 0.0
@@ -75,8 +74,13 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 		"req": req,
 	}
 
+## Toneladas brutas del conjunto (camión + remolque + carga) y CV por tonelada.
+static func hp_per_t(job: Dictionary, st: Dictionary) -> float:
+	return float(st.hp) / (float(st.mass_t) + MapDB.TRAILER_T + float(job.weight_t))
+
 ## Lista de requisitos que el camión NO cumple (vacía = puede hacerlo).
-static func failed_reqs(job: Dictionary, spec: Dictionary, upgrades: Dictionary) -> PackedStringArray:
+## tyres = estado de neumáticos del camión (Game.tyre_state); vacío = sin comprobar.
+static func failed_reqs(job: Dictionary, spec: Dictionary, upgrades: Dictionary, tyres: Dictionary = {}) -> PackedStringArray:
 	var st := TruckDB.effective_stats(spec, upgrades)
 	var out: PackedStringArray = []
 	var r: Dictionary = job.req
@@ -88,8 +92,17 @@ static func failed_reqs(job: Dictionary, spec: Dictionary, upgrades: Dictionary)
 		out.append("Suspensión baja (puente bajo)")
 	if r.awd and not TruckDB.is_awd(spec):
 		out.append("Tracción total")
-	if int(r.min_hp) > 0 and int(st.hp) < int(r.min_hp):
-		out.append("Potencia %d CV (necesita %d)" % [int(st.hp), int(r.min_hp)])
+	var need := float(r.get("min_hp_t", 0.0))
+	if need > 0.0 and hp_per_t(job, st) < need:
+		out.append("Potencia: %.1f CV/t con %s t brutas (mín. %d)" % [hp_per_t(job, st), str(snappedf(float(st.mass_t) + MapDB.TRAILER_T + float(job.weight_t), 0.5)), int(need)])
+	var treq: Array = r.get("tyres", [])
+	if not treq.is_empty() and not tyres.is_empty():
+		var ok := false
+		for t in treq:
+			if (t == "cadenas" and tyres.chains) or t == tyres.fit:
+				ok = true
+		if not ok:
+			out.append("Neumáticos: " + " o ".join(PackedStringArray(treq.map(func(t): return "cadenas" if t == "cadenas" else Tyres.TYPES[t].name.to_lower()))) + " (taller)")
 	return out
 
 static func req_text(job: Dictionary) -> String:
@@ -101,6 +114,9 @@ static func req_text(job: Dictionary) -> String:
 		parts.append("suspensión baja")
 	if r.awd:
 		parts.append("tracción total")
-	if int(r.min_hp) > 0:
-		parts.append("≥ %d CV" % int(r.min_hp))
+	var treq: Array = r.get("tyres", [])
+	if not treq.is_empty():
+		parts.append(" o ".join(PackedStringArray(treq.map(func(t): return "cadenas" if t == "cadenas" else "neum. " + Tyres.TYPES[t].name.to_lower()))))
+	if float(r.get("min_hp_t", 0.0)) > 0.0:
+		parts.append("≥ %d CV/t" % int(r.min_hp_t))
 	return " · ".join(parts)

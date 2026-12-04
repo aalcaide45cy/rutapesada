@@ -9,8 +9,8 @@ extends Node2D
 ## Dibujo con polígonos sencillos; el hilo de arte puede vestirlos (grupos "obstacle" y "bridge").
 
 const MOUND_H := 56.0          # px sobre la calzada (1,4 m): solo pasa con la suspensión alta
-const MOUND_W := 230.0
-const BRIDGE_CLEAR := 154.0    # px libres bajo el tablero (3,85 m)
+const MOUND_W := 400.0
+const BRIDGE_CLEAR := 162.0    # px libres bajo el tablero (4,05 m): pasa con la suspensión bajada (≤ 36)
 const BRIDGE_W := 150.0
 
 var main: Node
@@ -154,9 +154,16 @@ func suggested_susp(front_x: float, rear_x: float) -> float:
 		if front_x > mx - 650.0 and rear_x < mx + MOUND_W:
 			return truck.susp_max - 2.0
 	for bx in bridges:
-		if front_x > bx - 450.0 and rear_x < bx + BRIDGE_W:
+		if front_x > bx - 1100.0 and rear_x < bx + BRIDGE_W:
 			return truck.susp_min + 2.0
 	return Truck.SUSP_DEFAULT
+
+## Como un conductor: acercarse despacio a un puente bajo mientras la suspensión aún no ha bajado.
+func approach_limit(front_x: float) -> float:
+	for bx in bridges:
+		if front_x > bx - 1100.0 and front_x < bx + BRIDGE_W and truck.susp_len > truck.susp_min + 3.0:
+			return 120.0
+	return 1.0e9
 
 func update(delta: float) -> void:
 	_hit_cool = maxf(0.0, _hit_cool - delta)
@@ -175,6 +182,8 @@ func update(delta: float) -> void:
 				continue
 			if (other as Node).is_in_group("bridge"):
 				touching_bridge = true
+				if not _was_touching_bridge and OS.get_cmdline_user_args().has("--log"):
+					print("PUENTE toca ", body.name, " susp=", truck.susp_len, " v=", v, " x=", body.global_position.x)
 				at = st.get_contact_local_position(i)
 			elif (other as Node).is_in_group("obstacle") or (other is StaticBody2D and body == truck.chassis):
 				# Bajos rozando (montículo, o el chasis contra el terreno)

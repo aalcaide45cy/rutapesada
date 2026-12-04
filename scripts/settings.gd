@@ -20,6 +20,7 @@ const ACTIONS := [
 	["toggle_awd", "Tracción 4x4 / 4x2", [KEY_4]],
 	["diff_lock", "Bloqueo de diferencial", [KEY_5]],
 	["toggle_range", "Reductora (parado)", [KEY_G]],
+	["chains", "Cadenas para nieve (parado)", [KEY_8]],
 	["cruise", "Control de crucero", [KEY_C]],
 	["cruise_up", "Crucero +5 km/h", [KEY_EQUAL]],
 	["cruise_down", "Crucero −5 km/h", [KEY_MINUS]],
@@ -49,7 +50,7 @@ const ACTIONS := [
 ## Grupos para la leyenda en pantalla
 const GROUPS := [
 	["MOTOR Y CONDUCCIÓN", ["ignition", "accelerate", "brake", "reverse", "handbrake", "retarder"]],
-	["CAMBIO Y TRACCIÓN", ["shift_up", "shift_down", "neutral", "toggle_auto", "toggle_awd", "diff_lock", "toggle_range"]],
+	["CAMBIO Y TRACCIÓN", ["shift_up", "shift_down", "neutral", "toggle_auto", "toggle_awd", "diff_lock", "toggle_range", "chains"]],
 	["CRUCERO", ["cruise", "cruise_up", "cruise_down", "limiter"]],
 	["SUSPENSIÓN NEUMÁTICA", ["susp_up", "susp_down", "susp_preset"]],
 	["LUCES Y ACCESORIOS", ["lights", "high_beam", "ind_left", "ind_right", "hazards", "beacon", "horn", "air_horn", "wipers"]],
@@ -158,7 +159,7 @@ static func load_all() -> void:
 		for a in ACTIONS:
 			if cfg.get_value("version", "teclas", 1) < 2:
 				break                      # teclas de una versión antigua: se usan las nuevas por defecto
-			var ks = cfg.get_value("teclas", a[0], null)
+			var ks = cfg.get_value("teclas", a[0]) if cfg.has_section_key("teclas", a[0]) else null
 			if ks is Array and ks.size() > 0:
 				_set_keys(a[0], ks)
 		resolution = cfg.get_value("video", "resolucion", resolution)
