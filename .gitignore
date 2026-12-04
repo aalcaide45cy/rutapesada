@@ -1,3 +1,4 @@
 .godot/
 *.import
 !fonts/*.import
+!art/*.import

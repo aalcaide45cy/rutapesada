@@ -5,18 +5,18 @@ extends RefCounted
 ## Las del remolque solo se encienden si está enganchado (conexión eléctrica).
 
 const TRUCK := {
-	"head": Vector2(159, -50),
-	"front_ind": Vector2(157, -20),
-	"markers": [Vector2(26, -122), Vector2(49, -124), Vector2(72, -124)],
-	"rear_ind": Vector2(-124, 8),
-	"reverse": Vector2(-124, 14),
-	"beacon": Vector2(49, -130),
+	"head": Vector2(140, 1),
+	"front_ind": Vector2(133, 11),
+	"markers": [Vector2(49, -57), Vector2(56, -58), Vector2(62, -57)],
+	"rear_ind": Vector2(-104, 27),
+	"reverse": Vector2(-110, 20),
+	"beacon": Vector2(-7, -84),
 }
 const TRAILER := {
-	"rear_red": Vector2(-133, -10),
-	"rear_ind": Vector2(-133, 2),
-	"reverse": Vector2(-133, 9),
-	"markers": [Vector2(-110, 6), Vector2(-50, 6), Vector2(10, 6), Vector2(70, 6), Vector2(125, 6)],
+	"rear_red": Vector2(-122, 18),
+	"rear_ind": Vector2(-122, 24),
+	"reverse": Vector2(-122, 29),
+	"markers": [Vector2(-72, 15), Vector2(-13, 15), Vector2(47, 15), Vector2(100, 15)],
 }
 const AMBER := Color(1.0, 0.62, 0.1)
 const RED := Color(1.0, 0.12, 0.08)
