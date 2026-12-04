@@ -87,12 +87,21 @@ testigo PRECAL.), **K** otra vez (arranca), espera a que los calderines pasen de
 (**Espacio**), mete **D** con **Q** y acelera con **D**.
 
 ## Transmisión y motor
-- Diésel de 6 cilindros: ralentí 650 rpm, par máximo de 1000 a 1500 rpm, zona roja 2100, corte 2300.
-- 8 marchas (saltos de ~1,3) + R. En 8ª, 85 km/h son unas 1250 rpm. Punto muerto (N) de verdad: con N puedes subir de vueltas sin moverte.
-- Cambio automatizado (selector R/N/D con Q y Z) o manual (Q/Z marcha a marcha). En automático cambia antes si aceleras poco.
-- Reductora ×2,5, 4x2 (solo eje trasero) o 4x4, y bloqueo de diferencial (si una rueda patina con el diferencial abierto se pierde fuerza).
-- Freno motor + retarder de 3 posiciones (V). Los frenos de servicio se calientan en bajadas largas y pierden eficacia.
+- Diésel de 6 cilindros con turbo: ralentí 600 rpm, par máximo de 1000 a 1400 rpm (zona verde del cuentarrevoluciones),
+  el regulador empieza a cortar a 1900 y corta del todo a 2200. El turbo tarda en soplar: al pisar a fondo el empuje
+  llega en ~1 s (y se ve humo más oscuro hasta que sopla).
+- Caja automatizada de **12 marchas** (saltos de ~1,27) + R. 1ª llega a ~9 km/h; en 12ª, 85 km/h son ~1200 rpm.
+  En automático (A) elige la marcha de salida según carga y pendiente (en llano sale en 3ª-4ª), salta marchas cuando
+  va ligero, no sube de marcha en rampas donde se pararía a mitad del cambio y reduce antes si la cuesta puede con él.
+  Cada cambio corta el par ~0,4 s, como en un camión de verdad. En manual (M) la pantalla aconseja subir o bajar.
+- Embrague automatizado: patina al salir hasta ~9 km/h (si abusas se quema), y la inercia del motor se nota en marchas cortas.
+- Ayuda de arranque en pendiente: al soltar el freno parado con marcha, lo mantiene hasta que el camión tira.
+- Reductora ×2,5 para las rampas más fuertes (si te quedas clavado en 1ª, el juego te avisa), 4x2 o 4x4, bloqueo de diferencial.
+- Freno motor + freno de escape/retarder (V). Frenos progresivos (el pedal tarda un poco en llegar a fondo) que
+  hunden el morro al frenar; al acelerar el morro se levanta.
 - Frenos por rueda: parado, el freno bloquea la rueda. El remolque frena con el camión y, suelto, queda frenado.
+- Suspensión neumática autonivelante: con cualquier carga el chasis queda a la altura elegida (la válvula tarda un par
+  de segundos) y la rigidez crece con la presión, así el balanceo se siente igual vacío que cargado.
 
 ## Sistemas
 - Calderines de aire (dos circuitos): se cargan con el motor; aviso por debajo de 5,5 bar y freno de muelle automático por debajo de 4,5.
@@ -106,8 +115,20 @@ testigo PRECAL.), **K** otra vez (arranca), espera a que los calderines pasen de
 - Enganche: el remolque suelto se apoya en sus patas a la altura de la quinta rueda; recula despacio contra él y engancha solo (o pulsa H cerca).
 
 ## Sonido
-Todo el sonido se sintetiza en tiempo real en `scripts/engine_audio.gd` (sin archivos de audio):
-pulsos del motor según las RPM, ruido según la carga, silbido de turbo, "pssst" del freno de aire y golpe al cambiar.
+Todo el sonido se sintetiza en tiempo real en `scripts/engine_audio.gd` (sin archivos de audio, todo original) y sale del
+estado real de la simulación: cada explosión de los 6 cilindros pasa por el escape, el silencioso y el bloque; con carga
+ronca más y sin gasóleo (retención) solo se oye la compresión. Además: silbido y soplido del turbo según su presión
+(y el "flutter" al soltar), freno de escape, zumbido de la caja según la marcha, rodadura y viento según la velocidad,
+golpes de suspensión en los baches, compresor de aire, motor de arranque, cambio neumático y freno de aire.
+Para escuchar una demo grabada con la simulación: `godot --headless --fixed-fps 120 -- --audio-demo --plano --wav=demo.wav`.
+
+## Interfaz
+- Cuadro de instrumentos de camión (`scripts/dashboard.gd`): manómetro doble de aire, cuentarrevoluciones con horas de motor,
+  pantalla central (marcha con modo A/M, velocidad, tacógrafo, consumo, pesos por eje, aceite y batería, página de suspensión),
+  velocímetro con cuentakilómetros y marcas de limitador/crucero, gasóleo + AdBlue y temperatura.
+- Testigos con símbolos (no texto) en `scripts/telltales.gd`. Al dar contacto, autotest: barrido de agujas y testigos encendidos.
+- Todo vectorial y anclado a los bordes: nítido en 4K y bien colocado en 16:9, 16:10 o ultrapanorámico.
+- Tipografía Barlow Semi Condensed (licencia SIL OFL, en `fonts/`): se puede vender con el juego.
 
 ## Gráficos
 El camión, las ruedas y el escenario están dibujados con polígonos en el propio código (arte original,
@@ -124,7 +145,7 @@ Cada caja entregada da $40; las que se caen por el camino se pierden.
 - `scripts/util.gd` – ayudas para crear formas y cuerpos.
 - `scripts/truck_art.gd` – dibujo de las ruedas.
 - `scripts/engine_audio.gd` – sonido del motor sintetizado.
-- `scripts/hud_gauge.gd` – cuentarrevoluciones e indicadores.
+- `scripts/dashboard.gd` – cuadro de instrumentos; `scripts/telltales.gd` – símbolos de los testigos; `scripts/hud_theme.gd` – tipografías y colores.
 - `scripts/settings.gd` – teclas, resolución y opciones (se guardan en disco).
 - `scripts/options_menu.gd` – menú de opciones (Esc).
 
@@ -132,6 +153,7 @@ Todo se construye por código, así que es fácil ajustar números (par motor, r
 terreno en `height_at()`, pago por caja, etc.).
 
 Extra para pruebas: `godot --path . -- --autopilot --log` hace un recorrido automático (cargar, conducir y descargar).
+Pruebas de física: `--phys` (aceleración, frenada y cabeceo; con `--plano` y `--cargado`).
 Opciones de prueba: `--awd`, `--low`, `--susp=30..64`, `--menu`, `--hora=22`, `--lluvia`, `--luces`, `--flow` (prueba de arranque y re-enganche).
 
 ## Resolución

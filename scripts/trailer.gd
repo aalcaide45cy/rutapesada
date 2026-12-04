@@ -110,8 +110,10 @@ func build(pos: Vector2) -> void:
 
 ## Freno del remolque: con el freno de servicio, o freno de emergencia si va suelto.
 func apply_brake(b: float, delta: float) -> void:
+	var t := 0.0
 	for w in wheels:
-		Truck.apply_wheel_brake(w, b, delta)
+		t += Truck.apply_wheel_brake(w, b, delta)
+	frame.apply_torque(-t * Truck.BRAKE_REACTION)
 
 ## Peso que cargan los ejes del remolque (toneladas "de juego").
 func axle_load() -> float:

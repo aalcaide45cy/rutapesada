@@ -28,17 +28,20 @@ var wfx: WindshieldFx
 var delivered := 0
 var lost := 0
 var cam: Camera2D
-var hud: Label
+var hud_vals := {}
+var hud_help: Label
+var msg_panel: PanelContainer
 var dash: Dashboard
 var legend_panel: PanelContainer
-var legend_label: Label
-var legend_label2: Label
+var legend_label: RichTextLabel
+var legend_label2: RichTextLabel
 var audio: EngineAudio
 var handbrake := true                     # el camión empieza aparcado
 var menu: OptionsMenu
 var msg: Label
 var msg_time := 0.0
 var start_x := 0.0
+var stuck_time := 0.0
 
 # Modos para pruebas / grabación
 var autopilot := false
@@ -50,6 +53,7 @@ var sim_time := 0.0
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	autopilot = "--autopilot" in args
+	flat_test = "--plano" in args
 	test_log = "--log" in args
 	Settings.load_all()
 	Settings.apply_video()
@@ -77,7 +81,7 @@ func _ready() -> void:
 	if autopilot:
 		sys.contact = true
 		truck.engine_running = true
-		truck.gear = 2
+		truck.gear = truck.start_gear()
 		handbrake = false
 	for a in args:   # opciones de prueba: --susp=64 --awd --low
 		if a.begins_with("--susp="):
@@ -88,6 +92,10 @@ func _ready() -> void:
 		truck.low_range = true
 	if "--flow" in args:
 		add_child(load("res://tests/flow_test.gd").new())
+	if "--audio-demo" in args:
+		add_child(load("res://tests/audio_demo.gd").new())
+	if "--phys" in args:
+		add_child(load("res://tests/physics_test.gd").new())
 	if "--menu" in args:
 		_open_menu.call_deferred()
 
@@ -186,8 +194,12 @@ func _open_menu() -> void:
 	get_tree().paused = true
 
 # ---------------------------------------------------------------- world
+static var flat_test := false             # --plano: carretera llana para pruebas de física
+
 func height_at(x: float) -> float:
 	var y := GROUND_Y
+	if flat_test:
+		return y
 	var a := 1300.0
 	var b := 7900.0
 	if x > a and x < b:
@@ -428,7 +440,7 @@ func load_cargo() -> void:
 
 func _spawn_crate(pos: Vector2, rot: float) -> void:
 	var c := RigidBody2D.new()
-	c.mass = 0.25
+	c.mass = 0.6
 	c.can_sleep = false
 	c.position = pos
 	c.rotation = rot
@@ -524,6 +536,7 @@ func _physics_process(delta: float) -> void:
 	sys.horn = Input.is_action_pressed("horn") and (sys.contact or truck.engine_running)
 	sys.air_horn = Input.is_action_pressed("air_horn") and truck.air[1] > 1.0
 	throttle = sys.update(delta, throttle, brake)
+	truck.train_mass = _train_mass()
 	truck.drive(throttle, brake, sys.fuel > 0.0, delta)
 	_update_coupling(delta)
 	# Asfalto mojado: menos agarre
@@ -538,6 +551,14 @@ func _physics_process(delta: float) -> void:
 	if audio:
 		audio.rpm = truck.rpm
 		audio.engine_load = truck.engine_load
+		audio.load_signal = truck.load_signal
+		audio.boost = truck.boost
+		audio.exhaust_brake = truck.exhaust_brake_on
+		audio.retarder_on = truck.retarder >= 2
+		audio.speed_kmh = absf(truck.speed()) / TruckSystems.PX_PER_KMH
+		audio.gear_ratio = truck.ratio() if truck.clutch >= 1.0 else 0.0
+		audio.bump = truck.bump
+		audio.compressor = truck.compressor_on
 		audio.running = truck.engine_running
 		audio.cranking = truck.cranking
 		audio.horn = sys.horn
@@ -548,10 +569,33 @@ func _physics_process(delta: float) -> void:
 	lights.update(sys, truck, is_instance_valid(hitch_joint), env.is_dark(), sim_time)
 	if truck.engine_running and truck.air_min() < Truck.AIR_SPRING and absf(throttle) > 0.0 and int(sim_time * 2.0) % 6 == 0:
 		show_msg("Cargando calderines… el freno de muelle se suelta a %.1f bar" % Truck.AIR_SPRING)
+	# Atascado en una rampa con el embrague patinando: avisar de la reductora
+	if truck.clutch < 1.0 and truck.throttle_pedal > 0.8 and truck.speed() < 12.0 and truck.gear == 2 and not truck.low_range:
+		stuck_time += delta
+		if stuck_time > 2.5:
+			stuck_time = -4.0
+			show_msg("Demasiada pendiente para 1ª: para y mete la reductora (%s)" % Settings.keys_text("toggle_range"))
+			if autopilot:
+				truck.toggle_range()
+	else:
+		stuck_time = maxf(0.0, stuck_time - delta)
 	trailer.set_dump(dump)
 	_update_crates(delta)
-	if test_log and (Engine.get_physics_frames() % 60 == 0 or false):
-		print("air=%.1f gear=%s rpm=%d susp=%.0f t=%.1f x=%.0f y=%.0f rot=%.0f v=%.0f bedtilt=%.1f crates=%d inbed=%d deliv=%d lost=%d state=%s" % [truck.air_min(), truck.gear_name(), truck.rpm, truck.susp_len, sim_time, truck.chassis.global_position.x, truck.chassis.global_position.y, rad_to_deg(truck.chassis.rotation), truck.speed(), trailer.bed_tilt_deg(), crates.size(), crates_in_bed(), delivered, lost, ap_state])
+	if test_log and Engine.get_physics_frames() % 60 == 0:
+		print("air=%.1f gear=%s rpm=%d susp=%.0f t=%.1f x=%.0f y=%.0f rot=%.0f v=%.0f bedtilt=%.1f crates=%d inbed=%d deliv=%d lost=%d state=%s low=%s cl=%.2f thr=%.2f pf=%.2f dmg=%d hold=%.1f sb=%s spin=%.1f/%.1f/%.1f st=%.2f ld=%.2f bo=%.2f c=%d/%d" % [truck.air_min(), truck.gear_name(), truck.rpm, truck.susp_len, sim_time, truck.chassis.global_position.x, truck.chassis.global_position.y, rad_to_deg(truck.chassis.rotation), truck.speed(), trailer.bed_tilt_deg(), crates.size(), crates_in_bed(), delivered, lost, ap_state, truck.low_range, truck.clutch, truck.throttle_pedal, truck.power_factor, int(sys.damage_total()), truck.hill_hold, truck.spring_brake, truck.wheels[0].angular_velocity, truck.wheels[1].angular_velocity, truck.spin_f, truck.shift_timer, truck.load_signal, truck.boost, truck.wheels[0].get_contact_count(), truck.wheels[1].get_contact_count()])
+
+## Masa del conjunto (tractora + remolque enganchado + carga) para que la caja elija marchas.
+func _train_mass() -> float:
+	var mass := 0.0
+	for b in truck.bodies():
+		mass += b.mass
+	if is_instance_valid(hitch_joint):
+		for b in trailer.bodies():
+			mass += b.mass
+		for c in crates:
+			if is_instance_valid(c) and trailer.bed_area.overlaps_body(c):
+				mass += c.mass
+	return mass
 
 func _process(delta: float) -> void:
 	for a in OS.get_cmdline_user_args():
@@ -560,18 +604,27 @@ func _process(delta: float) -> void:
 				if absf(sim_time - float(t)) < delta * 0.6 + 0.001 and not has_meta("shot" + t.replace(".", "_")):
 					set_meta("shot" + t.replace(".", "_"), true)
 					get_viewport().get_texture().get_image().save_png("/tmp/claude-0/shot_%s.png" % t)
-	var target := truck.chassis.global_position + Vector2(truck.chassis.linear_velocity.x * 0.35, -60)
+	# Cámara algo por debajo del camión: así el camión queda en la parte libre de la pantalla, sobre el cuadro
+	var target := truck.chassis.global_position + Vector2(truck.chassis.linear_velocity.x * 0.35, -40.0 + 95.0 / cam.zoom.y)
 	cam.global_position = target
-	var kmh := absf(truck.speed()) / PX_PER_M * 3.6
 	var dist := (truck.chassis.global_position.x - start_x) / PX_PER_M
-	var hitched := "enganchado" if is_instance_valid(hitch_joint) else "SUELTO"
-	dash.hitched = is_instance_valid(hitch_joint)
+	var on := is_instance_valid(hitch_joint)
+	dash.hitched = on
 	dash.trailer_load = trailer.axle_load()
-	hud.text = "Distancia: %4d m    Dinero: $%d\nCarga: %d cajas    Entregadas: %d    Perdidas: %d\nRemolque: %s    Basculante: %d°" % [
-		int(dist), money, crates_in_bed(), delivered, lost, hitched, int(absf(trailer.bed_tilt_deg()))]
+	var n := crates_in_bed()
+	hud_vals["money"].text = "$%d" % money
+	hud_vals["job"].text = ("Lleva %d cajas a DESCARGA" % n) if n > 0 else "Carga cajas en el pórtico de CARGA"
+	hud_vals["dist"].text = "%d m" % int(dist)
+	hud_vals["load"].text = "%d cajas" % n
+	hud_vals["deliv"].text = str(delivered)
+	hud_vals["lost"].text = str(lost)
+	hud_vals["lost"].add_theme_color_override("font_color", HudTheme.BAD if lost > 0 else HudTheme.INK)
+	hud_vals["trailer"].text = "enganchado" if on else "SUELTO"
+	hud_vals["trailer"].add_theme_color_override("font_color", HudTheme.INK if on else HudTheme.WARN)
+	hud_vals["tilt"].text = "%d°" % int(absf(trailer.bed_tilt_deg()))
 	if msg_time > 0.0:
 		msg_time -= delta
-		msg.modulate.a = clampf(msg_time, 0.0, 1.0)
+		msg_panel.modulate.a = clampf(msg_time * 2.0, 0.0, 1.0)
 
 func show_msg(t: String) -> void:
 	if msg:
@@ -580,46 +633,79 @@ func show_msg(t: String) -> void:
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
+	layer.layer = 3
 	add_child(layer)
-	var panel := ColorRect.new()
-	panel.color = Color(0, 0, 0, 0.45)
-	panel.position = Vector2(10, 10)
-	panel.size = Vector2(470, 92)
-	layer.add_child(panel)
-	hud = Label.new()
-	hud.position = Vector2(22, 16)
-	hud.add_theme_font_size_override("font_size", 18)
-	layer.add_child(hud)
-	var title := Label.new()
-	title.text = "RUTA PESADA · prototipo"
-	title.position = Vector2(500, 14)
-	title.add_theme_font_size_override("font_size", 20)
-	title.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
-	layer.add_child(title)
-	var help := Label.new()
-	help.text = "%s leyenda de teclas  ·  %s opciones (resolución, teclas, freno de mano)" % [Settings.keys_text("legend"), Settings.keys_text("menu")]
+	# Raíz a pantalla completa: todo va anclado a esquinas/bordes, así encaja en 16:9, 16:10 o ultrapanorámico
+	var root := Control.new()
+	root.name = "HudRoot"
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(root)
+
+	# Tarjeta del encargo (arriba a la izquierda)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", HudTheme.panel(10, 14.0, HudTheme.ACCENT))
+	card.position = Vector2(14, 14)
+	card.custom_minimum_size = Vector2(300, 0)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 2)
+	card.add_child(vb)
+	var head := HBoxContainer.new()
+	vb.add_child(head)
+	var title := HudTheme.label("ENCARGO", 12, HudTheme.ACCENT, HudTheme.FONT_BOLD)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	hud_vals["money"] = HudTheme.label("$0", 22, HudTheme.INK, HudTheme.FONT_BOLD)
+	head.add_child(hud_vals["money"])
+	hud_vals["job"] = HudTheme.label("", 15, HudTheme.INK, HudTheme.FONT_SEMI)
+	vb.add_child(hud_vals["job"])
+	var sep := HSeparator.new()
+	var sep_sb := StyleBoxLine.new()
+	sep_sb.color = Color(1, 1, 1, 0.1)
+	sep.add_theme_stylebox_override("separator", sep_sb)
+	vb.add_child(sep)
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 0)
+	vb.add_child(grid)
+	for k in [["dist", "Recorrido"], ["load", "Carga"], ["deliv", "Entregadas"], ["lost", "Perdidas"], ["trailer", "Remolque"], ["tilt", "Basculante"]]:
+		grid.add_child(HudTheme.label(k[1], 13, HudTheme.INK_DIM))
+		hud_vals[k[0]] = HudTheme.label("", 14, HudTheme.INK, HudTheme.FONT_SEMI)
+		grid.add_child(hud_vals[k[0]])
+	var help := HudTheme.label("", 12, HudTheme.INK_FAINT)
 	help.name = "Help"
-	help.position = Vector2(14, 108)
-	help.add_theme_font_size_override("font_size", 15)
-	help.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
-	help.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	help.add_theme_constant_override("outline_size", 4)
-	layer.add_child(help)
-	msg = Label.new()
-	msg.position = Vector2(190, 455)
-	msg.size = Vector2(900, 40)
+	vb.add_child(help)
+	hud_help = help
+
+	# Avisos (sobre el cuadro de instrumentos)
+	msg_panel = PanelContainer.new()
+	msg_panel.add_theme_stylebox_override("panel", HudTheme.panel(18, 18.0))
+	msg_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	msg_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	msg_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	msg_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	msg_panel.offset_bottom = -(Dashboard.H + 22.0)
+	msg_panel.modulate.a = 0.0
+	root.add_child(msg_panel)
+	msg = HudTheme.label("", 19, HudTheme.INK, HudTheme.FONT_SEMI)
 	msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	msg.add_theme_font_size_override("font_size", 26)
-	msg.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	msg.add_theme_constant_override("outline_size", 6)
-	layer.add_child(msg)
+	msg_panel.add_child(msg)
+
+	# Cuadro de instrumentos (abajo, centrado)
 	dash = Dashboard.new()
 	dash.truck = truck
 	dash.sys = sys
 	dash.env = env
-	dash.position = Vector2((1280.0 - Dashboard.W) * 0.5, 720.0 - Dashboard.H - 6.0)
-	layer.add_child(dash)
-	layer.layer = 3
+	dash.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	dash.offset_left = -Dashboard.W * 0.5
+	dash.offset_right = Dashboard.W * 0.5
+	dash.offset_top = -Dashboard.H - 6.0
+	dash.offset_bottom = -6.0
+	root.add_child(dash)
+
 	var wlayer := CanvasLayer.new()
 	wlayer.layer = 2
 	add_child(wlayer)
@@ -627,27 +713,39 @@ func _build_hud() -> void:
 	wfx.env = env
 	wfx.sys = sys
 	wlayer.add_child(wfx)
+
+	# Leyenda de teclas (arriba a la derecha)
 	legend_panel = PanelContainer.new()
-	legend_panel.position = Vector2(780, 10)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0, 0, 0, 0.5)
-	sb.set_content_margin_all(8)
-	legend_panel.add_theme_stylebox_override("panel", sb)
-	layer.add_child(legend_panel)
+	legend_panel.add_theme_stylebox_override("panel", HudTheme.panel(10, 12.0))
+	legend_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	legend_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	legend_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	legend_panel.offset_right = -14
+	legend_panel.offset_top = 14
+	root.add_child(legend_panel)
 	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", 14)
+	cols.add_theme_constant_override("separation", 18)
 	legend_panel.add_child(cols)
-	legend_label = Label.new()
-	legend_label2 = Label.new()
+	legend_label = RichTextLabel.new()
+	legend_label2 = RichTextLabel.new()
 	for l in [legend_label, legend_label2]:
-		l.add_theme_font_size_override("font_size", 11)
-		l.add_theme_constant_override("line_spacing", -3)
+		l.bbcode_enabled = true
+		l.fit_content = true
+		l.scroll_active = false
+		l.autowrap_mode = TextServer.AUTOWRAP_OFF
+		l.custom_minimum_size = Vector2(212, 0)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.add_theme_font_override("normal_font", HudTheme.FONT)
+		l.add_theme_font_override("bold_font", HudTheme.FONT_BOLD)
+		l.add_theme_font_size_override("normal_font_size", 12)
+		l.add_theme_font_size_override("bold_font_size", 11)
+		l.add_theme_constant_override("line_separation", -1)
 		l.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		cols.add_child(l)
 	_refresh_legend()
 	audio = EngineAudio.new()
 	add_child(audio)
-	truck.shifted.connect(func(_g): audio.gear_clunk())
+	truck.shifted.connect(func(_g): audio.gear_shift())
 	truck.air_purged.connect(func(): audio.air_hiss(0.5))
 	truck.brake_released.connect(audio.air_hiss)
 
@@ -660,19 +758,18 @@ func _refresh_legend() -> void:
 	var cols_txt := ["", ""]
 	for gi in Settings.GROUPS.size():
 		var g = Settings.GROUPS[gi]
-		var lines: PackedStringArray = [g[0]]
+		var lines: PackedStringArray = ["[color=#ff9420][b]%s[/b][/color]" % String(g[0]).to_upper()]
 		for action in g[1]:
 			var extra := ""
 			if action == "handbrake":
 				extra = " (pulsar)" if Settings.handbrake_toggle else " (mantener)"
-			lines.append("  %s  —  %s%s" % [Settings.keys_text(action), Settings.label_of(action), extra])
+			lines.append("[color=#ffffff][b]%s[/b][/color]  [color=#b8bcc4]%s%s[/color]" % [Settings.keys_text(action), Settings.label_of(action), extra])
 		var c := 0 if gi < 3 else 1
 		cols_txt[c] += ("\n" if cols_txt[c] != "" else "") + "\n".join(lines) + "\n"
 	legend_label.text = cols_txt[0].strip_edges(false, true)
 	legend_label2.text = cols_txt[1].strip_edges(false, true)
-	var help := legend_panel.get_parent().get_node_or_null("Help")
-	if help:
-		help.text = "%s leyenda de teclas  ·  %s opciones (resolución, teclas, freno de mano)" % [Settings.keys_text("legend"), Settings.keys_text("menu")]
+	if hud_help:
+		hud_help.text = "%s teclas  ·  %s opciones" % [Settings.keys_text("legend"), Settings.keys_text("menu")]
 
 # ---------------------------------------------------------------- autopilot (demo / tests)
 func _autopilot(delta: float) -> Array:
@@ -703,5 +800,8 @@ func _autopilot(delta: float) -> Array:
 		"lower":
 			if ap_timer > 3.0:
 				ap_state = "done"
+				if test_log:
+					print("AUTOPILOT FIN t=%.1f entregadas=%d perdidas=%d" % [sim_time, delivered, lost])
+					get_tree().quit()
 			return [0.0, true, false]
 	return [0.0, true, false]

@@ -23,11 +23,18 @@ config/features=PackedStringArray("4.7", "GL Compatibility")
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[gui]
+
+theme/custom_font="res://fonts/BarlowSemiCondensed-Medium.ttf"
 
 [physics]
 
 common/physics_ticks_per_second=120
 2d/solver/solver_iterations=24
+2d/default_linear_damp=0.0
+2d/default_angular_damp=0.1
 
 [rendering]
 
