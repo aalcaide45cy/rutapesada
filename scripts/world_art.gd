@@ -28,6 +28,32 @@ const BARRIERS := Rect2i(558, 368, 342, 103)
 const TYRES := Rect2i(904, 354, 168, 118)
 const DRUM := Rect2i(1079, 331, 155, 141)
 const BARREL := Rect2i(1246, 344, 89, 128)
+# ---- Desierto (segundo paisaje, a partir de DESERT_A con fundido hasta DESERT_B)
+const DESERT_A := 4300.0
+const DESERT_B := 5000.0
+# cacti.png
+const CACTI_TALL := [Rect2i(13, 4, 212, 618), Rect2i(302, 160, 120, 461), Rect2i(450, 312, 179, 309)]
+const CACTI_LOW := [Rect2i(662, 481, 140, 140), Rect2i(846, 400, 224, 221), Rect2i(1111, 277, 221, 344)]
+# dprops.png
+const D_TREES := [Rect2i(20, 2, 192, 321), Rect2i(225, 10, 205, 312)]
+const D_ROCKS := [Rect2i(378, 175, 180, 147), Rect2i(591, 245, 137, 77)]
+const D_BUSHES := [Rect2i(741, 197, 161, 125), Rect2i(928, 220, 110, 102)]
+const D_FENCE := Rect2i(1066, 178, 259, 145)
+# drocks.png: arco, chimenea de hadas, risco, bolos
+const ROCK_ARCH := Rect2i(9, 127, 350, 326)
+const ROCK_HOODOO := Rect2i(392, 1, 139, 451)
+const ROCK_OUTCROP := Rect2i(560, 111, 410, 341)
+const ROCK_BOULDERS := Rect2i(1006, 143, 322, 310)
+# dsigns.png
+const DSIGN_COW := Rect2i(1, 0, 278, 581)
+const DSIGN_ROCKFALL := Rect2i(287, 1, 276, 580)
+const DSIGN_GRADE := Rect2i(574, 1, 276, 581)
+const DSIGN_RANCH := Rect2i(861, 2, 483, 579)
+
+## 0 en el bosque, 1 en el desierto.
+static func desert_k(x: float) -> float:
+	return smoothstep(DESERT_A, DESERT_B, x)
+
 # pole.png (192x674): aisladores en lo alto
 const POLE_INSULATORS := [Vector2(21, 10), Vector2(96, 4), Vector2(172, 10)]
 
@@ -64,20 +90,32 @@ static func build_background(main: Node2D) -> void:
 	sky_layer.follow_viewport_enabled = false
 	main.add_child(sky_layer)
 	var day := _sky_rect(sky_layer, tex("sky.jpg"))
+	var dsky := _sky_rect(sky_layer, tex("dsky.jpg"))
 	var storm := _sky_rect(sky_layer, tex("sky_rain.jpg"))
 	var night := _sky_rect(sky_layer, tex("sky_night.jpg"))
 	var tint := SkyTint.new()
 	tint.day = day
+	tint.dsky = dsky
 	tint.storm = storm
 	tint.night = night
 	tint.main = main
 	sky_layer.add_child(tint)
 	# Montañas lejanas y colinas con bosque (se repiten en horizontal)
 	tint.clouds = _clouds(main)
-	_parallax(main, tex("mtn.png"), 1.079, Vector2(0.12, 0.35), 110.0, -20)
-	_parallax(main, tex("far.png"), 0.55, Vector2(0.22, 0.45), 240.0, -19)
-	_parallax(main, tex("hills.png"), 0.93, Vector2(0.35, 0.6), 300.0, -18)
-	_parallax(main, tex("forest.png"), 0.62, Vector2(0.55, 0.75), 395.0, -16)
+	tint.forest = [
+		_parallax(main, tex("mtn.png"), 1.079, Vector2(0.12, 0.35), 110.0, -20),
+		_parallax(main, tex("far.png"), 0.55, Vector2(0.22, 0.45), 240.0, -19),
+		_parallax(main, tex("hills.png"), 0.93, Vector2(0.35, 0.6), 300.0, -18),
+		_parallax(main, tex("forest.png"), 0.62, Vector2(0.55, 0.75), 395.0, -16),
+	]
+	# Desierto: mesetas, cañón y lomas con matorral (se funden según avanza la cámara)
+	tint.desert = [
+		_parallax(main, tex("dmesa.png"), 1.0, Vector2(0.12, 0.35), 150.0, -20),
+		_parallax(main, tex("dcliff.png"), 0.9, Vector2(0.35, 0.6), 300.0, -18),
+		_parallax(main, tex("ddune.png"), 0.8, Vector2(0.55, 0.75), 470.0, -16),
+	]
+	for d in tint.desert:
+		d.modulate.a = 0.0
 
 ## Nubes sueltas que se desplazan despacio (detrás de las montañas).
 static func _clouds(main: Node2D) -> Node2D:
@@ -117,6 +155,9 @@ static func _sky_rect(layer: CanvasLayer, t: Texture2D) -> TextureRect:
 class SkyTint extends Node:
 	const DAY := Color(0.56, 0.76, 0.93)
 	var day: TextureRect
+	var dsky: TextureRect
+	var forest: Array = []
+	var desert: Array = []
 	var storm: TextureRect
 	var night: TextureRect
 	var main: Node
@@ -127,6 +168,18 @@ class SkyTint extends Node:
 		var tint := Color(clampf(c.r / DAY.r, 0.0, 1.3), clampf(c.g / DAY.g, 0.0, 1.3), clampf(c.b / DAY.b, 0.0, 1.3))
 		var day_a := smoothstep(0.15, 0.6, lum)
 		day.modulate = Color(tint, day_a)
+		# Paisaje: bosque -> desierto según la posición de la cámara
+		var b := 0.0
+		var cam := get_viewport().get_camera_2d()
+		if cam:
+			b = WorldArt.desert_k(cam.get_screen_center_position().x)
+		dsky.modulate = Color(tint, day_a * b)
+		for n in desert:
+			n.modulate.a = smoothstep(0.0, 0.6, b)
+			n.visible = b > 0.001
+		for n in forest:
+			n.modulate.a = 1.0 - smoothstep(0.5, 1.0, b)
+			n.visible = b < 0.999
 		# Cielo de tormenta encima del de día cuando llueve (WorldEnv.rain 0..1)
 		var rain := 0.0
 		var env = main.get("env") if main else null
@@ -137,7 +190,7 @@ class SkyTint extends Node:
 		if clouds:
 			clouds.modulate.a = (1.0 - clampf(rain * 1.5, 0.0, 1.0)) * day_a
 
-static func _parallax(main: Node2D, t: Texture2D, k: float, scroll: Vector2, top_y: float, z: int) -> void:
+static func _parallax(main: Node2D, t: Texture2D, k: float, scroll: Vector2, top_y: float, z: int) -> Parallax2D:
 	var p := Parallax2D.new()
 	p.scroll_scale = scroll
 	p.repeat_size = Vector2(t.get_width() * k, 0)
@@ -154,6 +207,7 @@ static func _parallax(main: Node2D, t: Texture2D, k: float, scroll: Vector2, top
 	fill.position = s.position + Vector2(0, t.get_height() * k - 4)
 	fill.size = Vector2(t.get_width() * k, 1600)
 	p.add_child(fill)
+	return p
 
 # ---------------------------------------------------------------- terreno
 ## pts = polígono de relleno del suelo, top = línea de superficie.
@@ -166,18 +220,70 @@ static func dress_terrain(ground: Node2D, pts: PackedVector2Array, top: PackedVe
 	soil.texture_scale = Vector2(1.4, 1.4)
 	soil.color = Color(0.85, 0.82, 0.8)
 	ground.add_child(soil)
-	# Franja de camino de tierra + hierba que sigue la superficie
-	var t := tex("road.png")
+	# Suelo de roca roja del desierto, encima, fundido por columnas
+	var dsoil := Polygon2D.new()
+	var dv := PackedVector2Array()
+	var dc := PackedColorArray()
+	var polys: Array = []
+	for p in top:
+		if p.x < DESERT_A - 30.0:
+			continue
+		var c := Color(0.9, 0.86, 0.84, desert_k(p.x))
+		var i := dv.size()
+		dv.append(p)
+		dv.append(Vector2(p.x, 2200.0))
+		dc.append(c)
+		dc.append(c)
+		if i >= 2:
+			polys.append(PackedInt32Array([i - 2, i, i + 1, i - 1]))
+	dsoil.polygon = dv
+	dsoil.polygons = polys
+	dsoil.vertex_colors = dc
+	dsoil.texture = tex("dsoil.jpg")
+	dsoil.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	dsoil.texture_filter = FILTER
+	dsoil.texture_scale = Vector2(1.6, 1.6)
+	ground.add_child(dsoil)
+	# Franja de camino que sigue la superficie: tierra con hierba en el bosque y
+	# pista de tierra roja en el desierto, fundidas en la transición.
+	var forest_pts := PackedVector2Array()
+	var desert_pts := PackedVector2Array()
+	for p in top:
+		if p.x <= DESERT_B:
+			forest_pts.append(p)
+		if p.x >= DESERT_A:
+			desert_pts.append(p)
+	# En road.png la superficie está al 30% de la altura; en droad.png al 19%
+	_road(ground, forest_pts, tex("road.png"), 112.0, 0.30, true)
+	_road(ground, desert_pts, tex("droad.png"), 104.0, 0.19, false)
+
+static func _road(ground: Node2D, pts: PackedVector2Array, t: Texture2D, width: float, surface: float, fade_out: bool) -> void:
 	var road := Line2D.new()
-	road.points = top
-	road.width = 112.0
+	road.points = pts
+	road.width = width
 	road.texture = t
 	road.texture_mode = Line2D.LINE_TEXTURE_TILE
 	road.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	road.texture_filter = FILTER
 	road.joint_mode = Line2D.LINE_JOINT_ROUND
-	# En la textura la superficie del camino está al 30% de la altura (encima, hierba)
-	road.position.y = (0.5 - 0.30) * road.width
+	road.position.y = (0.5 - surface) * width
+	# Fundido en el tramo de transición (el degradado va a lo largo de la línea)
+	var length := 0.0
+	for i in range(1, pts.size()):
+		length += pts[i].distance_to(pts[i - 1])
+	var blend := (DESERT_B - DESERT_A) * 1.05 / maxf(length, 1.0)
+	var g := Gradient.new()
+	if fade_out:
+		g.set_offset(0, 1.0 - blend)
+		g.set_color(0, Color.WHITE)
+		g.set_offset(1, 1.0)
+		g.set_color(1, Color(1, 1, 1, 0))
+	else:
+		g.set_offset(0, 0.0)
+		g.set_color(0, Color(1, 1, 1, 0))
+		g.set_offset(1, blend)
+		g.set_color(1, Color.WHITE)
+	road.gradient = g
 	ground.add_child(road)
 
 ## Árboles, arbustos y rocas a lo largo del recorrido. `height_at` = Callable(x) -> y.
@@ -197,6 +303,9 @@ static func scatter_props(main: Node2D, height_at: Callable, from_x: float, to_x
 			continue
 		var gy: float = height_at.call(x)
 		var roll := rng.randf()
+		if rng.randf() < desert_k(x):
+			_desert_prop(main, rng, x, gy, height_at, roll)
+			continue
 		if roll < 0.55:
 			var reg: Rect2i = PINES[rng.randi() % PINES.size()]
 			var h := rng.randf_range(260.0, 430.0) * reg.size.y / 733.0 + 120.0
@@ -210,6 +319,42 @@ static func scatter_props(main: Node2D, height_at: Callable, from_x: float, to_x
 			var list: Array = BUSHES if rng.randf() < 0.65 else ROCKS
 			var reg3: Rect2i = list[rng.randi() % list.size()]
 			prop(main, props, reg3, Vector2(bx, height_at.call(bx) + 5), reg3.size.y * rng.randf_range(0.35, 0.55), -4, rng.randf() < 0.5)
+
+## Cactus, árboles secos, rocas rojas, salvia y rodadoras.
+static func _desert_prop(main: Node2D, rng: RandomNumberGenerator, x: float, gy: float, height_at: Callable, roll: float) -> void:
+	var cacti := tex("cacti.png")
+	var dprops := tex("dprops.png")
+	var tint := Color(0.92, 0.9, 0.88)
+	if roll < 0.4:
+		var reg: Rect2i = CACTI_TALL[rng.randi() % CACTI_TALL.size()]
+		prop(main, cacti, reg, Vector2(x, gy + 6), reg.size.y / 618.0 * rng.randf_range(200.0, 290.0), -8, rng.randf() < 0.5, tint)
+	elif roll < 0.6:
+		var reg2: Rect2i = D_TREES[rng.randi() % D_TREES.size()]
+		prop(main, dprops, reg2, Vector2(x, gy + 6), rng.randf_range(170.0, 240.0), -8, rng.randf() < 0.5, tint)
+	elif roll < 0.72:
+		var reg3: Rect2i = D_ROCKS[rng.randi() % D_ROCKS.size()]
+		prop(main, dprops, reg3, Vector2(x, gy + 8), reg3.size.y * rng.randf_range(0.5, 0.7), -8, rng.randf() < 0.5, tint)
+	# Matojos y cactus bajos en el arcén
+	if rng.randf() < 0.65:
+		var bx := x + rng.randf_range(-90.0, 90.0)
+		var r := rng.randf()
+		var sheet := dprops
+		var reg4: Rect2i
+		var h: float
+		if r < 0.45:
+			reg4 = D_BUSHES[0]
+			h = rng.randf_range(38.0, 58.0)
+		elif r < 0.6:
+			reg4 = D_BUSHES[1]
+			h = rng.randf_range(26.0, 36.0)
+		elif r < 0.8:
+			sheet = cacti
+			reg4 = CACTI_LOW[rng.randi() % CACTI_LOW.size()]
+			h = reg4.size.y * rng.randf_range(0.2, 0.3)
+		else:
+			reg4 = D_ROCKS[1]
+			h = rng.randf_range(22.0, 34.0)
+		prop(main, sheet, reg4, Vector2(bx, height_at.call(bx) + 5), h, -4, rng.randf() < 0.5)
 
 static func marker(main: Node2D, foot: Vector2) -> void:
 	prop(main, tex("props.png"), POST, foot + Vector2(0, 4), 70.0, -2)
@@ -278,12 +423,44 @@ static func decorate_route(main: Node2D, height_at: Callable, load_zone: Vector2
 	var r := building(main, tex("barn.png"), fuel_zone.y + 420.0, 300.0, height_at)
 	used.append(Vector2(r.position.x - 40, r.end.x + 40))
 	prop(main, junk, HAY, Vector2(r.end.x + 70, height_at.call(r.end.x + 70) + 4), 48.0, -5)
-	for range_x in [Vector2(2600, 4200), Vector2(5200, 7000)]:
-		var hx := _flattest(height_at, range_x.x, range_x.y, 480.0)
-		r = building(main, tex("house.png"), hx, 230.0, height_at)
-		used.append(Vector2(r.position.x - 40, r.end.x + 40))
-	r = building(main, tex("house.png"), pad_zone.y + 600.0, 230.0, height_at)
+	var hx := _flattest(height_at, 2600.0, 4000.0, 480.0)
+	r = building(main, tex("house.png"), hx, 230.0, height_at)
 	used.append(Vector2(r.position.x - 40, r.end.x + 40))
+	# Desierto: casa de adobe, molino con depósito y cabaña minera
+	hx = _flattest(height_at, 5300.0, 6200.0, 480.0)
+	r = building(main, tex("adobe.png"), hx, 200.0, height_at)
+	used.append(Vector2(r.position.x - 40, r.end.x + 40))
+	hx = _flattest(height_at, 6700.0, 7600.0, 440.0)
+	r = building(main, tex("windmill.png"), hx, 240.0, height_at)
+	used.append(Vector2(r.position.x - 40, r.end.x + 40))
+	r = building(main, tex("shack.png"), pad_zone.y + 600.0, 220.0, height_at)
+	used.append(Vector2(r.position.x - 40, r.end.x + 40))
+	var dprops := tex("dprops.png")
+	prop(main, dprops, D_FENCE, Vector2(r.end.x + 90, height_at.call(r.end.x + 90) + 6), 52.0, -5)
+
+	# Formaciones de roca: el arco marca la entrada al cañón; el resto, al fondo del arcén
+	var rocks := tex("drocks.png")
+	var rtint := Color(0.88, 0.85, 0.83)
+	for d in [[DESERT_A + 380.0, ROCK_ARCH, 300.0], [5900.0, ROCK_HOODOO, 330.0], [6450.0, ROCK_BOULDERS, 190.0],
+			[7750.0, ROCK_OUTCROP, 250.0], [pad_zone.y + 1000.0, ROCK_HOODOO, 280.0]]:
+		var rx: float = d[0]
+		var rreg: Rect2i = d[1]
+		var rs := prop(main, rocks, rreg, Vector2(rx, height_at.call(rx) + 14), d[2], -9, false, rtint)
+		used.append(Vector2(rs.position.x - 20, rs.position.x + rreg.size.x * rs.scale.x + 20))
+	# Cartel de rancho a la entrada del desierto
+	var dsigns := tex("dsigns.png")
+	var rx2 := DESERT_A + 760.0
+	var ranch := prop(main, dsigns, DSIGN_RANCH, Vector2(rx2, height_at.call(rx2) + 6), 150.0, -2)
+	var lab := Label.new()
+	lab.text = "CAÑÓN ROJO"
+	lab.add_theme_font_size_override("font_size", 64)
+	lab.add_theme_color_override("font_color", Color(0.24, 0.13, 0.06))
+	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lab.position = Vector2(80, 158)
+	lab.size = Vector2(320, 140)
+	ranch.add_child(lab)
+	used.append(Vector2(rx2 - 80, rx2 + 80))
 
 	# Postes de la luz con cables combados
 	var pole := tex("pole.png")
@@ -311,10 +488,14 @@ static func decorate_route(main: Node2D, height_at: Callable, load_zone: Vector2
 
 	# Señales de tráfico
 	var sign_h := 115.0
-	for d in [[1250.0, SIGN_STEEP], [3350.0, SIGN_CURVE], [4900.0, SIGN_STEEP], [6400.0, SIGN_CHEVRON], [fuel_zone.x - 120.0, SIGN_FUEL]]:
+	for d in [[1250.0, SIGN_STEEP], [3350.0, SIGN_CURVE], [6400.0, SIGN_CHEVRON], [fuel_zone.x - 120.0, SIGN_FUEL]]:
 		var sx: float = d[0]
 		var reg: Rect2i = d[1]
 		prop(main, signs, reg, Vector2(sx, height_at.call(sx) + 6), sign_h * reg.size.y / 526.0, -2)
+	for d in [[4980.0, DSIGN_GRADE], [5700.0, DSIGN_COW], [7200.0, DSIGN_ROCKFALL]]:
+		var sx2: float = d[0]
+		var reg5: Rect2i = d[1]
+		prop(main, dsigns, reg5, Vector2(sx2, height_at.call(sx2) + 6), sign_h * 581.0 / 526.0, -2)
 	var dx := 1500.0
 	while dx < 7800.0:
 		prop(main, signs, SIGN_DELINEATOR, Vector2(dx, height_at.call(dx) + 6), 58.0, -2)
