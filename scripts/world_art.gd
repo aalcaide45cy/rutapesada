@@ -47,16 +47,37 @@ static func build_background(main: Node2D) -> void:
 	sky_layer.layer = -100
 	sky_layer.follow_viewport_enabled = false
 	main.add_child(sky_layer)
-	var sky := TextureRect.new()
-	sky.texture = tex("sky.jpg")
-	sky.texture_filter = Control.TEXTURE_FILTER_LINEAR
-	sky.set_anchors_preset(Control.PRESET_FULL_RECT)
-	sky.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	sky.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	sky_layer.add_child(sky)
+	var day := _sky_rect(sky_layer, tex("sky.jpg"))
+	var night := _sky_rect(sky_layer, tex("sky_night.jpg"))
+	var tint := SkyTint.new()
+	tint.day = day
+	tint.night = night
+	sky_layer.add_child(tint)
 	# Montañas lejanas y colinas con bosque (se repiten en horizontal)
 	_parallax(main, tex("mtn.png"), 1.45, Vector2(0.12, 0.35), 110.0, -20)
 	_parallax(main, tex("hills.png"), 1.25, Vector2(0.35, 0.6), 300.0, -18)
+
+static func _sky_rect(layer: CanvasLayer, t: Texture2D) -> TextureRect:
+	var r := TextureRect.new()
+	r.texture = t
+	r.texture_filter = Control.TEXTURE_FILTER_LINEAR
+	r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	layer.add_child(r)
+	return r
+
+## El cielo pintado está en su propia capa (no le llega el CanvasModulate del día/noche):
+## lo tiñe con el color de cielo que pone WorldEnv y funde con el cielo estrellado de noche.
+class SkyTint extends Node:
+	const DAY := Color(0.56, 0.76, 0.93)
+	var day: TextureRect
+	var night: TextureRect
+	func _process(_delta: float) -> void:
+		var c := RenderingServer.get_default_clear_color()
+		var lum := clampf((c.r + c.g + c.b) / (DAY.r + DAY.g + DAY.b), 0.0, 1.0)
+		day.modulate = Color(clampf(c.r / DAY.r, 0.0, 1.3), clampf(c.g / DAY.g, 0.0, 1.3), clampf(c.b / DAY.b, 0.0, 1.3), smoothstep(0.15, 0.6, lum))
+		night.modulate = Color(1, 1, 1, 1.0 - day.modulate.a)
 
 static func _parallax(main: Node2D, t: Texture2D, k: float, scroll: Vector2, top_y: float, z: int) -> void:
 	var p := Parallax2D.new()
