@@ -228,9 +228,10 @@ func _build_terrain() -> void:
 		_label(str(m) + " m", Vector2(x - 20, gy - 95), 16, Color(1, 1, 1), -2)
 		x += 20.0 * PX_PER_M
 		m += 20
-	# Árboles, arbustos y rocas (fuera de las estaciones)
-	WorldArt.scatter_props(self, height_at, WORLD_X.x + 60, WORLD_X.y - 80,
-		[Vector2(LOAD_ZONE.x - 480, FUEL_ZONE.y + 140), Vector2(PAD_ZONE.x - 300, PAD_ZONE.y + 160)])
+	# Granja, casas, postes, señales y, fuera de todo eso, árboles, arbustos y rocas
+	var used := WorldArt.decorate_route(self, height_at, LOAD_ZONE, FUEL_ZONE, PAD_ZONE, WORLD_X)
+	used.append_array([Vector2(LOAD_ZONE.x - 480, FUEL_ZONE.y + 140), Vector2(PAD_ZONE.x - 300, PAD_ZONE.y + 160)])
+	WorldArt.scatter_props(self, height_at, WORLD_X.x + 60, WORLD_X.y - 80, used)
 
 func _build_background() -> void:
 	WorldArt.build_background(self)

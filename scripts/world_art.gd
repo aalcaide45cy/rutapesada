@@ -14,6 +14,22 @@ const BUSHES := [Rect2i(395, 400, 137, 114), Rect2i(543, 422, 107, 91), Rect2i(6
 const ROCKS := [Rect2i(758, 412, 151, 102), Rect2i(921, 446, 102, 68)]
 const FENCE := Rect2i(1037, 378, 220, 137)
 const POST := Rect2i(1275, 377, 47, 138)
+const CLOUDS := [Rect2i(26, 302, 112, 71), Rect2i(157, 269, 223, 117), Rect2i(395, 200, 260, 192), Rect2i(673, 269, 219, 114), Rect2i(1113, 254, 217, 129)]
+# signs.png
+const SIGN_STEEP := Rect2i(15, 136, 279, 526)
+const SIGN_CURVE := Rect2i(313, 136, 280, 527)
+const SIGN_CHEVRON := Rect2i(616, 213, 297, 450)
+const SIGN_FUEL := Rect2i(954, 144, 218, 519)
+const SIGN_DELINEATOR := Rect2i(1235, 185, 64, 478)
+# junk.png
+const HAY := Rect2i(9, 344, 382, 128)
+const PALLETS := Rect2i(398, 362, 155, 109)
+const BARRIERS := Rect2i(558, 368, 342, 103)
+const TYRES := Rect2i(904, 354, 168, 118)
+const DRUM := Rect2i(1079, 331, 155, 141)
+const BARREL := Rect2i(1246, 344, 89, 128)
+# pole.png (192x674): aisladores en lo alto
+const POLE_INSULATORS := [Vector2(21, 10), Vector2(96, 4), Vector2(172, 10)]
 
 static func tex(name: String) -> Texture2D:
 	return load(ART + name)
@@ -54,8 +70,33 @@ static func build_background(main: Node2D) -> void:
 	tint.night = night
 	sky_layer.add_child(tint)
 	# Montañas lejanas y colinas con bosque (se repiten en horizontal)
-	_parallax(main, tex("mtn.png"), 1.45, Vector2(0.12, 0.35), 110.0, -20)
-	_parallax(main, tex("hills.png"), 1.25, Vector2(0.35, 0.6), 300.0, -18)
+	_clouds(main)
+	_parallax(main, tex("mtn.png"), 1.079, Vector2(0.12, 0.35), 110.0, -20)
+	_parallax(main, tex("far.png"), 0.55, Vector2(0.22, 0.45), 240.0, -19)
+	_parallax(main, tex("hills.png"), 0.93, Vector2(0.35, 0.6), 300.0, -18)
+	_parallax(main, tex("forest.png"), 0.62, Vector2(0.55, 0.75), 395.0, -16)
+
+## Nubes sueltas que se desplazan despacio (detrás de las montañas).
+static func _clouds(main: Node2D) -> void:
+	var t := tex("clouds.png")
+	var p := Parallax2D.new()
+	p.scroll_scale = Vector2(0.06, 0.2)
+	p.autoscroll = Vector2(-9, 0)
+	p.repeat_size = Vector2(4200, 0)
+	p.repeat_times = 2
+	p.z_index = -21
+	main.add_child(p)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 991
+	var x := -2100.0
+	while x < 2000.0:
+		var reg: Rect2i = CLOUDS[rng.randi() % CLOUDS.size()]
+		var w := rng.randf_range(260.0, 520.0)
+		var s := sprite(p, t, 0, reg)
+		s.scale = Vector2.ONE * (w / reg.size.x)
+		s.position = Vector2(x, rng.randf_range(-120.0, 160.0))
+		s.modulate = Color(1, 1, 1, rng.randf_range(0.75, 0.95))
+		x += w + rng.randf_range(250.0, 650.0)
 
 static func _sky_rect(layer: CanvasLayer, t: Texture2D) -> TextureRect:
 	var r := TextureRect.new()
@@ -181,3 +222,106 @@ static func dump_site(main: Node2D, center_x: float, ground_y: float) -> void:
 	var s := sprite(main, t, -3)
 	s.scale = Vector2(k, k)
 	s.position = Vector2(center_x - t.get_width() * k * 0.5, ground_y - 250.0 * k)
+
+# ---------------------------------------------------------------- recorrido
+## Busca dentro de [a, b] el punto más llano (para apoyar edificios).
+static func _flattest(height_at: Callable, a: float, b: float, span: float) -> float:
+	var best := a
+	var best_d := INF
+	var x := a
+	while x <= b:
+		var d := absf(height_at.call(x - span * 0.5) - height_at.call(x + span * 0.5))
+		if d < best_d:
+			best_d = d
+			best = x
+		x += 20.0
+	return best
+
+## Apoya un sprite de edificio por su punto más bajo del terreno (nunca flota).
+static func building(main: Node2D, t: Texture2D, center_x: float, height: float, height_at: Callable, z := -6) -> Rect2:
+	var k := height / t.get_height()
+	var w := t.get_width() * k
+	var foot := -INF
+	var x := center_x - w * 0.4
+	while x <= center_x + w * 0.4:
+		foot = maxf(foot, height_at.call(x))
+		x += 10.0
+	var s := sprite(main, t, z)
+	s.scale = Vector2(k, k)
+	s.position = Vector2(center_x - w * 0.5, foot - height + 8.0)
+	return Rect2(s.position, Vector2(w, height))
+
+## Granero, casas, postes de la luz con cables, señales y trastos junto a las estaciones.
+## Devuelve los tramos [x0, x1] ocupados por edificios, para no poner árboles encima.
+static func decorate_route(main: Node2D, height_at: Callable, load_zone: Vector2, fuel_zone: Vector2, pad_zone: Vector2, world_x: Vector2) -> Array:
+	var used: Array = []
+	var junk := tex("junk.png")
+	var signs := tex("signs.png")
+	# Granja justo después de la gasolinera y casas en los rellanos de las colinas
+	var r := building(main, tex("barn.png"), fuel_zone.y + 420.0, 300.0, height_at)
+	used.append(Vector2(r.position.x - 40, r.end.x + 40))
+	prop(main, junk, HAY, Vector2(r.end.x + 70, height_at.call(r.end.x + 70) + 4), 48.0, -5)
+	for range_x in [Vector2(2600, 4200), Vector2(5200, 7000)]:
+		var hx := _flattest(height_at, range_x.x, range_x.y, 480.0)
+		r = building(main, tex("house.png"), hx, 230.0, height_at)
+		used.append(Vector2(r.position.x - 40, r.end.x + 40))
+	r = building(main, tex("house.png"), pad_zone.y + 600.0, 230.0, height_at)
+	used.append(Vector2(r.position.x - 40, r.end.x + 40))
+
+	# Postes de la luz con cables combados
+	var pole := tex("pole.png")
+	var pk := 250.0 / pole.get_height()
+	var prev: Array = []
+	var x := fuel_zone.y + 150.0
+	while x < world_x.y - 300.0:
+		var in_zone: bool = x > pad_zone.x - 200.0 and x < pad_zone.y + 200.0
+		if in_zone:
+			prev = []
+			x += 560.0
+			continue
+		var foot := Vector2(x, height_at.call(x) - 10.0)
+		var ps := sprite(main, pole, -7)
+		ps.scale = Vector2(pk, pk)
+		ps.position = foot - Vector2(pole.get_width() * pk * 0.5, pole.get_height() * pk)
+		var tops: Array = []
+		for ins in POLE_INSULATORS:
+			tops.append(ps.position + ins * pk)
+		if prev.size() == tops.size():
+			for i in tops.size():
+				_wire(main, prev[i], tops[i], 16.0 + i * 2.0)
+		prev = tops
+		x += 560.0
+
+	# Señales de tráfico
+	var sign_h := 115.0
+	for d in [[1250.0, SIGN_STEEP], [3350.0, SIGN_CURVE], [4900.0, SIGN_STEEP], [6400.0, SIGN_CHEVRON], [fuel_zone.x - 120.0, SIGN_FUEL]]:
+		var sx: float = d[0]
+		var reg: Rect2i = d[1]
+		prop(main, signs, reg, Vector2(sx, height_at.call(sx) + 6), sign_h * reg.size.y / 526.0, -2)
+	var dx := 1500.0
+	while dx < 7800.0:
+		prop(main, signs, SIGN_DELINEATOR, Vector2(dx, height_at.call(dx) + 6), 58.0, -2)
+		dx += 900.0
+
+	# Trastos junto a las estaciones
+	var gy: float = height_at.call(load_zone.x - 170.0)
+	prop(main, junk, PALLETS, Vector2(load_zone.x - 170.0, gy + 4), 46.0, -2)
+	prop(main, junk, DRUM, Vector2(load_zone.x - 230.0, gy + 4), 52.0, -2)
+	prop(main, junk, BARREL, Vector2(load_zone.y + 40.0, height_at.call(load_zone.y + 40.0) + 4), 38.0, -2)
+	prop(main, junk, TYRES, Vector2(fuel_zone.x - 40.0, height_at.call(fuel_zone.x - 40.0) + 4), 44.0, -2)
+	prop(main, junk, BARRIERS, Vector2(pad_zone.x - 120.0, height_at.call(pad_zone.x - 120.0) + 4), 40.0, -2)
+	prop(main, junk, BARRIERS, Vector2(pad_zone.y + 140.0, height_at.call(pad_zone.y + 140.0) + 4), 40.0, -2, true)
+	return used
+
+static func _wire(main: Node2D, a: Vector2, b: Vector2, sag: float) -> void:
+	var l := Line2D.new()
+	var pts := PackedVector2Array()
+	for i in 13:
+		var t := i / 12.0
+		pts.append(a.lerp(b, t) + Vector2(0, sag * 4.0 * t * (1.0 - t)))
+	l.points = pts
+	l.width = 1.6
+	l.default_color = Color(0.1, 0.1, 0.1, 0.85)
+	l.antialiased = true
+	l.z_index = -7
+	main.add_child(l)
