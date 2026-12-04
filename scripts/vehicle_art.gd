@@ -104,6 +104,61 @@ static func skin_truck(truck: Truck, skin := "") -> void:
 	helper.set_meta("truck", truck)
 	truck.add_child(helper)
 
+## Camión de la flota (TruckDB): sprite sin ruedas, una rueda dibujada por paso de rueda.
+## Las ruedas físicas son dos (centro del grupo trasero y del delantero); las dibujadas siguen
+## su giro y su recorrido de suspensión. Devuelve las posiciones de las luces en local del chasis.
+static func skin_truck_spec(truck: Truck, spec: Dictionary) -> Dictionary:
+	var a: Dictionary = spec.art
+	var k := TruckDB.scale_of(spec)
+	var c := truck.chassis
+	hide_shapes(c)
+	var s := sprite(c, TruckDB.texture(spec), Z_CAB)
+	s.scale = Vector2(k, k)
+	s.position = Vector2(truck.visual_rear_x - a.rear * k, TruckDB.ARCH_CY_GAME - a.cy * k)
+	var to_local := func(p: Vector2) -> Vector2: return s.position + p * k
+	# Humo: boca de la chimenea; si no tiene (escape bajo), sale por debajo detrás de la cabina
+	var st = a.get("stack")
+	truck.exhaust.position = to_local.call(Vector2(st[0], st[1])) if st != null else to_local.call(Vector2(a.front - a.r * 2.6, a.cy - a.r * 0.6))
+	if st == null:
+		truck.exhaust.direction = Vector2(-1, 0.2)
+	truck.exhaust.texture = smoke_texture()
+	truck.exhaust.scale_amount_min = 0.35
+	truck.exhaust.scale_amount_max = 0.6
+	var tail: Vector2 = to_local.call(Vector2(a.xl + 10, a.cy - a.r * 1.15))
+	for bl in truck.brake_lights:
+		bl.polygon = Util.circle_points(4.5, 12, tail)
+		bl.z_index = Z_CAB + 1
+		bl.z_as_relative = false
+	# Ruedas: ocultar las físicas y dibujar una por paso de rueda
+	var wtex := tex("wheel.png")
+	var visual: Array = []
+	for w in truck.wheels:
+		hide_shapes(w)
+	var nfront := 2 if spec.axles == 4 else 1
+	for i in a.arches.size():
+		var ws := sprite(c, wtex, Z_WHEEL)
+		ws.centered = true
+		ws.scale = Vector2.ONE * (2.0 * Truck.WHEEL_R / wtex.get_width())
+		var lx: float = to_local.call(Vector2(a.arches[i], 0)).x
+		ws.position = Vector2(lx, Truck.WHEEL_Y)
+		var phys: int = 1 if i >= a.arches.size() - nfront else 0
+		visual.append([ws, lx, phys])
+	var helper := VehicleArt.new()
+	helper.name = "VehicleArtHelper"
+	helper.set_meta("truck", truck)
+	helper.set_meta("wheels", visual)
+	truck.add_child(helper)
+	var head: Vector2 = to_local.call(Vector2(a.head[0] - 6, a.head[1]))
+	var roof: Vector2 = to_local.call(Vector2(a.roof[0], a.roof[1] + 6))
+	return {
+		"head": head,
+		"front_ind": head + Vector2(-6, 10),
+		"markers": [roof + Vector2(-8, 0), roof, roof + Vector2(8, 0)],
+		"rear_ind": tail + Vector2(2, 8),
+		"reverse": tail + Vector2(0, -6),
+		"beacon": roof + Vector2(-a.r * k, -2),
+	}
+
 # ---------------------------------------------------------------- remolque
 static func skin_trailer(trailer: Trailer) -> void:
 	var f := trailer.frame
@@ -165,6 +220,12 @@ func _process(_delta: float) -> void:
 		var t: Truck = get_meta("truck")
 		for bl in t.brake_lights:
 			bl.visible = bl.color.r > 0.9
+		if has_meta("wheels"):
+			for v in get_meta("wheels"):
+				var w: RigidBody2D = t.wheels[v[2]]
+				var lp := t.chassis.to_local(w.global_position)
+				v[0].position = Vector2(v[1], lp.y)
+				v[0].rotation = w.global_rotation - t.chassis.global_rotation
 	if has_meta("trailer"):
 		var tr: Trailer = get_meta("trailer")
 		var gate: Sprite2D = get_meta("gate")

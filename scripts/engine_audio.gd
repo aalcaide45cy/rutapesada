@@ -86,6 +86,8 @@ var air_horn := false
 var rain := 0.0
 var warning := false
 var volume := 0.8
+## Parte de combustión sintetizada (1 = todo sintetizado; con motor grabado se deja un poco de pulso)
+var engine_gain := 1.0
 
 # ---- Estado interno
 var _rpm_prev := 0.0
@@ -268,15 +270,16 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 			_flow = lerpf(_flow, _env, 0.004)
 			var ex := _exhaust.process(exc) * (1.6 + 1.0 * pull)
 			ex += _pipe.process(exc) * (1.7 + 1.5 * pull)
-			s += _muffler.process(ex)
-			s += _growl.process(exc) * (0.45 + 1.3 * pull)
-			s += _block.process(exc) * (0.9 + 0.5 * pull)
-			s += _clatter.process(_tick * noise) * 0.55
+			var e := _muffler.process(ex)
+			e += _growl.process(exc) * (0.45 + 1.3 * pull)
+			e += _block.process(exc) * (0.9 + 0.5 * pull)
+			e += _clatter.process(_tick * noise) * 0.55
 			_tick *= 0.93
-			s += _roar.process(noise * _flow) * (0.4 + 2.6 * pull)
-			s += _intake.process(noise) * (0.006 + 0.03 * pull) * clampf(r / 1500.0, 0.3, 1.4)
+			e += _roar.process(noise * _flow) * (0.4 + 2.6 * pull)
+			e += _intake.process(noise) * (0.006 + 0.03 * pull) * clampf(r / 1500.0, 0.3, 1.4)
 			if exhaust_brake and drag > 0.05:
-				s += _jake.process(noise * (0.35 + _env * 2.5)) * drag * 1.6
+				e += _jake.process(noise * (0.35 + _env * 2.5)) * drag * 1.6
+			s += e * engine_gain
 		# Compresor de aire: un golpecito por vuelta mientras carga
 		if _comp_env > 0.001:
 			s += _comp_bp.process(_comp_env * noise * 0.2) * 1.5

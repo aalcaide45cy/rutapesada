@@ -152,10 +152,10 @@ func _sign(x: float, text: String, col: Color, round := false) -> void:
 func suggested_susp(front_x: float, rear_x: float) -> float:
 	for mx in mounds:
 		if front_x > mx - 650.0 and rear_x < mx + MOUND_W:
-			return Truck.SUSP_MAX - 2.0
+			return truck.susp_max - 2.0
 	for bx in bridges:
 		if front_x > bx - 450.0 and rear_x < bx + BRIDGE_W:
-			return Truck.SUSP_MIN + 2.0
+			return truck.susp_min + 2.0
 	return Truck.SUSP_DEFAULT
 
 func update(delta: float) -> void:
@@ -188,7 +188,7 @@ func update(delta: float) -> void:
 	if best > 0.08:
 		sparks.global_position = at
 		sparks.direction = Vector2(-signf(truck.speed()) if absf(truck.speed()) > 1.0 else -1.0, -0.6)
-		sys.dmg_chassis = minf(100.0, sys.dmg_chassis + best * 9.0 * delta)
+		sys.dmg_chassis = minf(100.0, sys.dmg_chassis + best * 9.0 * delta * sys.damage_mult)
 		if _msg_cool <= 0.0:
 			_msg_cool = 4.0
 			main.show_msg("¡Rozan los bajos! Sube la suspensión (%s) para pasar" % Settings.keys_text("susp_up"))
@@ -196,7 +196,7 @@ func update(delta: float) -> void:
 	if touching_bridge and not _was_touching_bridge and _hit_cool <= 0.0:
 		_hit_cool = 1.5
 		var dmg := clampf(v / 6.0, 3.0, 35.0)
-		sys.dmg_chassis = minf(100.0, sys.dmg_chassis + dmg)
+		sys.dmg_chassis = minf(100.0, sys.dmg_chassis + dmg * sys.damage_mult)
 		sparks.global_position = at
 		sparks.restart()
 		sparks.emitting = true

@@ -63,6 +63,24 @@ const SUSP_HIGH_KMH := 25.0
 const SUSP_LOW_KMH := 30.0
 
 var chassis: RigidBody2D
+
+# ---- Ficha del camión (la pone configure() antes de build(); por defecto, el camión original)
+var spec_id := ""
+var gears: Array = GEARS.duplicate()
+var gear_names: Array = GEAR_NAMES.duplicate()
+var engine_t := ENGINE_T
+var susp_min := SUSP_MIN
+var susp_max := SUSP_MAX
+var wheel_x: Array = WHEEL_X.duplicate()
+var hitch_local := HITCH_LOCAL
+var awd_capable := true
+var chassis_mass := 4.0
+var visual_rear_x: float = WHEEL_X[0]
+const MIN_PHYS_WB := 165.0
+var tyre_friction := 1.4
+var brake_mult := 1.0
+var shift_time := SHIFT_TIME
+var retarder_mult := 1.0
 var wheels: Array[RigidBody2D] = []
 var springs: Array[DampedSpringJoint2D] = []
 var spring_anchors: Array[Vector2] = []
@@ -126,24 +144,55 @@ signal shifted(gear_name: String)
 signal brake_released
 signal susp_limited(text: String)
 
+## Aplica la ficha de un camión (TruckDB) con sus mejoras. Llamar antes de build().
+func configure(spec: Dictionary, upgrades: Dictionary = {}) -> void:
+	spec_id = spec.id
+	var st := TruckDB.effective_stats(spec, upgrades)
+	engine_t = ENGINE_T * pow(st.torque / 2600.0, 0.5)   # comprimido: los pequeños siguen siendo jugables
+	gears = TruckDB.gear_set(st.gears)
+	gear_names = ["R", "N"]
+	for i in gears.size() - 2:
+		gear_names.append(str(i + 1))
+	susp_min = st.susp_min
+	susp_max = st.susp_max
+	susp_len = clampf(SUSP_DEFAULT, susp_min, susp_max)
+	susp_target = susp_len
+	awd_capable = not (spec.drive in ["4x2", "6x4", "8x4"])
+	awd = false
+	chassis_mass = clampf(spec.mass_t / TONS_PER_MASS * 0.6 + 1.6, 3.4, 6.4)
+	tyre_friction = st.grip
+	brake_mult = st.brake
+	shift_time = st.shift_time
+	retarder_mult = st.retarder
+	# Batalla visual (pasos de rueda del dibujo) y física: los camiones cortos usan una batalla
+	# física mínima para no volcar en las rampas; las ruedas dibujadas siguen en sus pasos.
+	var wb: float = TruckDB.wheelbase(spec)
+	var pwb := maxf(wb, MIN_PHYS_WB)
+	visual_rear_x = 10.0 - wb * 0.5
+	wheel_x = [10.0 - pwb * 0.5, 10.0 + pwb * 0.5]
+	hitch_local = Vector2(visual_rear_x - 10.0, -12)
+
 func build(pos: Vector2) -> void:
 	chassis = RigidBody2D.new()
-	chassis.mass = 4.0
+	chassis.mass = chassis_mass
 	chassis.can_sleep = false
 	chassis.position = pos
 	chassis.collision_layer = Util.L_VEHICLE
 	chassis.collision_mask = Util.L_TERRAIN | Util.L_CRATE
 	chassis.center_of_mass_mode = RigidBody2D.CENTER_OF_MASS_MODE_CUSTOM
-	chassis.center_of_mass = Vector2(18, 12)
+	var mid: float = (wheel_x[0] + wheel_x[1]) * 0.5
+	var wb: float = wheel_x[1] - wheel_x[0]
+	chassis.center_of_mass = Vector2(mid + 8.0, 12)
 	chassis.physics_material_override = Util.material(0.6)
 	add_child(chassis)
-	Util.add_box(chassis, Vector2(250, 20), Vector2(4, 2), Color.BLACK, false)     # bastidor
-	Util.add_box(chassis, Vector2(140, 90), Vector2(84, -55), Color.BLACK, false)  # cabina + capó
+	Util.add_box(chassis, Vector2(wb + 70.0, 20), Vector2(mid - 6.0, 2), Color.BLACK, false)     # bastidor
+	Util.add_box(chassis, Vector2(minf(140.0, wb * 0.8), 90), Vector2(wheel_x[1] - 16.0, -55), Color.BLACK, false)  # cabina + capó
 	_draw_body()
 
-	for wx in WHEEL_X:
+	for wx in wheel_x:
 		var wpos := pos + Vector2(wx, WHEEL_Y)
 		var w := TruckArt.make_wheel(WHEEL_R, 0.6)
+		w.physics_material_override = Util.material(tyre_friction)
 		w.position = wpos
 		w.contact_monitor = true
 		w.max_contacts_reported = 2
@@ -221,7 +270,7 @@ func _draw_body() -> void:
 	Util.add_poly(c, Util.rect_points(Vector2(3, 20), Vector2(110, -82)), dark, 1)
 	Util.add_poly(c, Util.rect_points(Vector2(5, 16), Vector2(113, -82)), chrome, 1)
 	# Guardabarros (pasos de rueda)
-	for wx in WHEEL_X:
+	for wx in wheel_x:
 		var arch := PackedVector2Array()
 		for i in 13:
 			arch.append(Vector2(wx, WHEEL_Y - 2) + Vector2.from_angle(PI + PI * i / 12.0) * (WHEEL_R + 8))
@@ -261,7 +310,7 @@ func bodies() -> Array[RigidBody2D]:
 	return arr
 
 func hitch_global() -> Vector2:
-	return chassis.to_global(HITCH_LOCAL)
+	return chassis.to_global(hitch_local)
 
 func speed() -> float:
 	return chassis.linear_velocity.dot(Vector2.RIGHT.rotated(chassis.rotation))
@@ -274,14 +323,14 @@ func grounded() -> bool:
 
 func gear_name() -> String:
 	if auto_gearbox and gear >= 2:
-		return "D" + GEAR_NAMES[gear]
-	return GEAR_NAMES[gear]
+		return "D" + gear_names[gear]
+	return gear_names[gear]
 
 func ratio() -> float:
-	return GEARS[gear] * (LOW_RANGE if low_range else 1.0)
+	return gears[gear] * (LOW_RANGE if low_range else 1.0)
 
 func gear_ratio(g: int) -> float:
-	return GEARS[g] * (LOW_RANGE if low_range else 1.0)
+	return gears[g] * (LOW_RANGE if low_range else 1.0)
 
 func driven_wheels() -> Array[RigidBody2D]:
 	if awd:
@@ -312,7 +361,7 @@ func _rpm_for(g: int, spin: float) -> float:
 
 ## Fuerza de tracción (px·masa/s²) que daría la marcha `g` a `r` rpm a fondo con turbo.
 func _force_for(g: int, r: float) -> float:
-	return ENGINE_T * torque_curve(r) * power_factor * absf(gear_ratio(g)) / WHEEL_R
+	return engine_t * torque_curve(r) * power_factor * absf(gear_ratio(g)) / WHEEL_R
 
 ## Fuerza que hace falta para mantener la velocidad: pendiente + rodadura + aire.
 func _force_needed(v: float) -> float:
@@ -323,7 +372,7 @@ func _force_needed(v: float) -> float:
 func start_gear() -> int:
 	var need := _force_needed(0.0) + train_mass * LAUNCH_ACCEL
 	var best := 2
-	for g in range(2, GEARS.size()):
+	for g in range(2, gears.size()):
 		# El embrague tiene que quedar pegado antes de ~9 km/h (no quemarlo)
 		var v_lock := LAUNCH_RPM / (K_RPM * absf(gear_ratio(g))) * WHEEL_R
 		if v_lock <= 100.0 and _force_for(g, 1100.0) * (NA_SHARE + 0.35) >= need:
@@ -342,7 +391,7 @@ func selector_up() -> String:
 	if gear == 1:
 		gear = start_gear()
 		_after_shift()
-		return "D: marcha adelante (sale en %sª)" % GEAR_NAMES[gear]
+		return "D: marcha adelante (sale en %sª)" % gear_names[gear]
 	return ""
 
 func selector_down() -> String:
@@ -366,7 +415,7 @@ func set_neutral() -> void:
 		_after_shift()
 
 func shift_up() -> bool:
-	if gear >= GEARS.size() - 1:
+	if gear >= gears.size() - 1:
 		return false
 	if gear == 1:
 		gear = start_gear()
@@ -392,7 +441,7 @@ func _shift_to(g: int) -> void:
 	_after_shift()
 
 func _after_shift() -> void:
-	shift_timer = SHIFT_TIME
+	shift_timer = shift_time
 	shift_cooldown = 0.75
 	shifted.emit(gear_name())
 
@@ -403,6 +452,9 @@ func toggle_range() -> String:
 	return "Reductora ACTIVADA (L)" if low_range else "Reductora desactivada (H)"
 
 func toggle_awd() -> String:
+	if not awd_capable:
+		awd = false
+		return "Este camión no tiene tracción total"
 	awd = not awd
 	return "Tracción 4x4" if awd else "Tracción 4x2 (solo eje trasero)"
 
@@ -450,7 +502,7 @@ func _update_air(brake: bool, delta: float) -> void:
 	spring_brake = handbrake or air_min() < AIR_SPRING
 
 func set_suspension_input(dir: float, delta: float) -> void:
-	susp_target = clampf(susp_target + dir * SUSP_RATE * delta, SUSP_MIN, SUSP_MAX)
+	susp_target = clampf(susp_target + dir * SUSP_RATE * delta, susp_min, susp_max)
 
 ## Velocidad máxima (km/h) permitida por la altura actual de la suspensión; 0 = sin límite.
 func susp_speed_limit() -> float:
@@ -471,7 +523,7 @@ func _susp_speed_guard(v: float) -> void:
 		susp_limited.emit("Suspensión baja solo hasta %d km/h: vuelve a la altura de marcha" % int(SUSP_LOW_KMH))
 
 func suspension_pct() -> float:
-	return (susp_len - SUSP_MIN) / (SUSP_MAX - SUSP_MIN)
+	return (susp_len - susp_min) / (susp_max - susp_min)
 
 # ---------------------------------------------------------------- física
 ## input: -1..1 (A/D), brake_key: S.
@@ -571,7 +623,7 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 	if engaged:
 		var dir := signf(r)
 		if drive_t > 0.0:
-			var t := drive_t * ENGINE_T * absf(r) * dir
+			var t := drive_t * engine_t * absf(r) * dir
 			# Diferencial abierto: si una rueda patina, se pierde par. Con el bloqueo no.
 			if not diff_lock:
 				for w in dw:
@@ -603,7 +655,7 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 			_resist(w, ENGINE_BRAKE * absf(r) * (1.0 + minf(over, 3.0) * 4.0) / dw.size(), delta)
 	# Retarder hidráulico (posiciones 2 y 3): frena el eje trasero sin gastar frenos
 	if retarder >= 2 and throttle == 0.0 and absf(v) > 30.0:
-		var rt := RETARDER_T * (0.5 if retarder == 2 else 1.0) * clampf(absf(v) / 300.0, 0.0, 1.0)
+		var rt := RETARDER_T * retarder_mult * (0.5 if retarder == 2 else 1.0) * clampf(absf(v) / 300.0, 0.0, 1.0)
 		_resist(wheels[0], rt, delta)
 	# Frenos: par real en cada rueda; parado o casi, la rueda queda bloqueada.
 	# Freno de servicio = los dos ejes; freno de mano/muelle = eje trasero.
@@ -621,7 +673,7 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 		var b := maxf(brake_power if brake_pedal > 0.0 else 0.0, hold)
 		if spring_brake and i == 0:
 			b = maxf(b, 1.3)
-		brake_t += apply_wheel_brake(wheels[i], b, delta)
+		brake_t += apply_wheel_brake(wheels[i], b * brake_mult, delta)
 	# Calentamiento de frenos (bajadas largas frenando sin retarder => pierden eficacia)
 	brake_temp += absf(v) * 0.9 * brake_power * delta
 	brake_temp = maxf(AMBIENT_C, brake_temp - (brake_temp - AMBIENT_C) * (0.015 + absf(v) * 0.00003) * delta * 10.0)
@@ -689,18 +741,25 @@ func _auto_shift(v: float, throttle: float, delta: float) -> void:
 			_shift_to(sg)
 		elif throttle > 0.5 and accel_f < 12.0 and absf(v) < 40.0 and gear > 2:
 			_shift_to(maxi(2, gear - 2))
+		elif v >= 60.0 and gear > 2:
+			# En marcha, el embrague patina porque las vueltas se han caído (cuesta): reducir
+			var g := gear - 1
+			while g > 2 and _rpm_for(g, ground) < 1400.0:
+				g -= 1
+			if _rpm_for(g, ground) < LIMIT_RPM - 250.0:
+				_shift_to(g)
 		return
 	var rpm_now := _rpm_for(gear, ground)
 	var need := _force_needed(v)
 	var up_at := lerpf(UP_RPM_ECO, UP_RPM, clampf((throttle - 0.3) / 0.6, 0.0, 1.0))
-	if throttle > 0.05 and rpm_now > up_at and gear < GEARS.size() - 1:
+	if throttle > 0.05 and rpm_now > up_at and gear < gears.size() - 1:
 		# La marcha más larga (hasta 3 saltos) que deja vueltas y fuerza suficientes
 		var best := -1
 		# Velocidad que quedará al terminar el cambio (sin tracción durante SHIFT_TIME): en rampa fuerte
 		# no compensa subir de marcha porque se pararía a mitad del cambio.
-		var v_after := maxf(0.0, v) - maxf(0.0, need / train_mass) * SHIFT_TIME
+		var v_after := maxf(0.0, v) - maxf(0.0, need / train_mass) * shift_time
 		var ground_after := maxf(0.0, v_after) / WHEEL_R
-		for g in range(gear + 1, mini(gear + 4, GEARS.size())):
+		for g in range(gear + 1, mini(gear + 4, gears.size())):
 			var rg := _rpm_for(g, ground_after)
 			var min_rpm := lerpf(1000.0, 1250.0, throttle)
 			if rg >= min_rpm and _force_for(g, rg) * (NA_SHARE + (1.0 - NA_SHARE) * boost) > need * 1.15 + train_mass * 8.0:

@@ -1,7 +1,25 @@
-# Ruta Pesada — prototipo
+# Ruta Pesada
 
-Prototipo pequeño de juego de camiones en 2D con física (Godot 4, GDScript).
-Juego original: nombre, gráficos (formas simples de marcador de posición) y código propios.
+Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre, gráficos y código propios.
+
+## El juego
+- **Pantalla de carga → título → menú principal** (Continuar, Nueva partida, Cargar, Opciones, Créditos, Salir).
+- **3 ranuras de guardado** (`user://partidas/ranura_N.json`), con autoguardado al terminar un encargo,
+  comprar, mejorar y salir.
+- **Base**: tablón de **encargos** por zona, **concesionario** con 50 camiones en 5 clases
+  (regional ligera, larga distancia, morro largo, todoterreno de obra y gran tonelaje), **garaje** (elegir y
+  vender) y **taller** (reparar y 7 mejoras de 3 niveles: motor, caja, neumáticos, suspensión, frenos,
+  depósito y chasis).
+- **4 zonas**: Valle Verde (nivel 1), Travesía del Cañón (3), Cañón Rojo (7) y Cantera del Norte (11, solo
+  tracción total). Algunos encargos piden carga mínima, suspensión alta (montículos), baja (puentes),
+  tracción total o potencia: no todos los camiones sirven para todo.
+- Dinero, experiencia y niveles; penalización por cajas perdidas, retrasos o abandonar; extra por llegar a tiempo.
+- Cada camión tiene sus estadísticas reales de juego (potencia, par, marchas, peso, carga, suspensión,
+  depósito, consumo, resistencia, tracción) que cambian cómo se conduce.
+- **Sonido del motor grabado** (capas por vueltas y carga) o sintetizado, a elegir en Opciones → Sonido.
+- **Opciones** con pestañas: Gráficos (resolución, pantalla completa, sin bordes, VSync, límite de FPS,
+  calidad de efectos, zoom), Sonido (general, motor, efectos, ambiente, música), Controles (teclas) y Juego
+  (caja al empezar, dificultad).
 
 ## Cómo abrirlo
 1. Instala **Godot 4.7** (probado también en 4.3) (versión estándar, no hace falta la .NET): https://godotengine.org/download
@@ -159,7 +177,13 @@ Cada caja entregada da $40; las que se caen por el camino se pierden.
 Todo se construye por código, así que es fácil ajustar números (par motor, rigidez de muelles, pendientes del
 terreno en `height_at()`, pago por caja, etc.).
 
-Extra para pruebas: `godot --path . -- --autopilot --log` hace un recorrido automático (cargar, conducir y descargar).
+- `scripts/truck_db.gd` – los 50 camiones (estadísticas, arte, mejoras); `scripts/game/` – partida (`game_state.gd`),
+  zonas (`map_db.gd`) y encargos (`job_board.gd`); `scripts/ui/` – pantalla de inicio, base y pausa.
+
+Extra para pruebas (la escena principal es el menú, así que se lanza `main.tscn` directamente):
+`godot --headless --fixed-fps 120 res://main.tscn -- --autopilot --log` hace un recorrido automático
+(cargar, conducir y descargar). Con `--map=valle|travesia|canon|cantera` y `--truck=<id>` se prueba un camión
+en una zona. `godot res://front.tscn -- --tour=<carpeta>` recorre todas las pantallas y guarda capturas.
 Pruebas de física: `--phys` (aceleración, frenada y cabeceo; con `--plano` y `--cargado`).
 Opciones de prueba: `--awd`, `--low`, `--susp=30..64`, `--menu`, `--hora=22`, `--lluvia`, `--luces`, `--flow` (prueba de arranque y re-enganche).
 

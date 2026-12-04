@@ -60,7 +60,7 @@ func _process(delta: float) -> void:
 	var kmh := absf(truck.speed()) / TruckSystems.PX_PER_KMH
 	var targets := {
 		"rpm": truck.rpm, "kmh": kmh, "air0": truck.air[0], "air1": truck.air[1],
-		"fuel": sys.fuel / TruckSystems.FUEL_MAX if powered else 0.0,
+		"fuel": sys.fuel / sys.fuel_max if powered else 0.0,
 		"temp": sys.coolant if powered else 40.0,
 		"adblue": sys.adblue / TruckSystems.ADBLUE_MAX if powered else 0.0,
 	}
@@ -248,7 +248,7 @@ func _telltales(powered: bool, test: bool) -> void:
 		["engine", powered and (sys.dmg_engine > 20.0 or sys.dmg_clutch > 60.0 or sys.dmg_diff > 50.0), AMB],
 		["glow", sys.contact and not running and sys.preheat < 1.0, AMB],
 		["adblue", powered and sys.adblue < TruckSystems.ADBLUE_MAX * 0.1, AMB],
-		["fuel", powered and sys.fuel < TruckSystems.FUEL_MAX * 0.12, AMB],
+		["fuel", powered and sys.fuel < sys.fuel_max * 0.12, AMB],
 		["brake_temp", powered and truck.brake_temp > 300.0, AMB],
 	]
 	var right := [
@@ -314,7 +314,7 @@ func _speedo(c: Vector2, R: float) -> void:
 		labels.append([float(v), str(v)])
 	_scale(c, R, 0, 125, 20, 5, labels, [], 135.0, 270.0, 17.0)
 	# Marca del limitador (90) y del crucero
-	var a90 := _ang(TruckSystems.LIMITER_KMH, 0, 125)
+	var a90 := _ang(sys.limiter_kmh, 0, 125)
 	var d90 := Vector2.from_angle(a90)
 	draw_line(c + d90 * (R - 2), c + d90 * (R - 9), AMB if sys.limiter_on else Color(TICK, 0.3), 3.0, true)
 	if sys.cruise_on:
@@ -382,7 +382,7 @@ func _display(r: Rect2, powered: bool) -> void:
 	gsb.set_border_width_all(1)
 	draw_style_box(gsb, gb)
 	var mode := "A" if truck.auto_gearbox else "M"
-	var gtxt: String = Truck.GEAR_NAMES[truck.gear]
+	var gtxt: String = truck.gear_names[truck.gear]
 	var gcol := ink if truck.shift_timer <= 0.0 else Color(ink, 0.45)
 	if truck.gear == 0:
 		gcol = Color(1, 0.85, 0.3)
@@ -393,7 +393,7 @@ func _display(r: Rect2, powered: bool) -> void:
 		_text(gb.position + Vector2(gb.size.x - 10, 11.5), "L", 11, AMB, HudTheme.FONT_BOLD)
 	# Flechas de cambio aconsejado (en manual)
 	if not truck.auto_gearbox and truck.gear >= 2 and truck.engine_running:
-		var up := truck.rpm > 1650.0 and truck.gear < Truck.GEARS.size() - 1
+		var up := truck.rpm > 1650.0 and truck.gear < truck.gears.size() - 1
 		var down := truck.rpm < 950.0 and truck.gear > 2 and absf(truck.speed()) > 30.0
 		_arrow(gb.position + Vector2(gb.size.x - 10, 30), -1.0, GRN if up else Color(1, 1, 1, 0.1))
 		_arrow(gb.position + Vector2(gb.size.x - 10, 48), 1.0, AMB if down else Color(1, 1, 1, 0.1))
@@ -412,7 +412,7 @@ func _display(r: Rect2, powered: bool) -> void:
 		cr = "SUSP %s  máx %d" % ["▲" if truck.susp_target > Truck.SUSP_HIGH_FROM or truck.susp_len > Truck.SUSP_HIGH_FROM else "▼", int(truck.susp_speed_limit())]
 		cr_col = AMB
 	elif sys.limiter_on:
-		cr = "LIM %d" % int(TruckSystems.LIMITER_KMH)
+		cr = "LIM %d" % int(sys.limiter_kmh)
 	_text_l(Vector2(x0 + 86, y0 + 87), cr, 11, cr_col, HudTheme.FONT_SEMI)
 	if truck.retarder > 0:
 		var rt: String = ["", "ESC", "RET 2", "RET 3"][truck.retarder]
@@ -464,7 +464,7 @@ func _arrow(c: Vector2, dir: float, col: Color) -> void:
 func _susp_page(r: Rect2) -> void:
 	var c := r.position + Vector2(r.size.x * 0.42, r.size.y * 0.55)
 	var pct := truck.suspension_pct()
-	var tgt := (truck.susp_target - Truck.SUSP_MIN) / (Truck.SUSP_MAX - Truck.SUSP_MIN)
+	var tgt := (truck.susp_target - truck.susp_min) / (truck.susp_max - truck.susp_min)
 	var lift := (pct - 0.5) * 16.0
 	var ink := HudTheme.INK
 	draw_line(c + Vector2(-60, 22), c + Vector2(60, 22), Color(1, 1, 1, 0.25), 1.0)

@@ -29,8 +29,8 @@ const TYRES := Rect2i(904, 354, 168, 118)
 const DRUM := Rect2i(1079, 331, 155, 141)
 const BARREL := Rect2i(1246, 344, 89, 128)
 # ---- Desierto (segundo paisaje, a partir de DESERT_A con fundido hasta DESERT_B)
-const DESERT_A := 4300.0
-const DESERT_B := 5000.0
+static var DESERT_A := 4300.0
+static var DESERT_B := 5000.0
 # cacti.png
 const CACTI_TALL := [Rect2i(13, 4, 212, 618), Rect2i(302, 160, 120, 461), Rect2i(450, 312, 179, 309)]
 const CACTI_LOW := [Rect2i(662, 481, 140, 140), Rect2i(846, 400, 224, 221), Rect2i(1111, 277, 221, 344)]
@@ -424,15 +424,15 @@ static func decorate_route(main: Node2D, height_at: Callable, load_zone: Vector2
 	var junk := tex("junk.png")
 	var signs := tex("signs.png")
 	# Granja justo después de la gasolinera y casas en los rellanos de las colinas
-	var r := building(main, tex("barn.png"), fuel_zone.y + 420.0, 300.0, height_at)
+	var r := building(main, tex("barn.png" if desert_k(fuel_zone.y + 420.0) < 0.5 else "adobe.png"), fuel_zone.y + 420.0, 300.0 if desert_k(fuel_zone.y + 420.0) < 0.5 else 200.0, height_at)
 	used.append(Vector2(r.position.x - 40, r.end.x + 40))
 	prop(main, junk, HAY, Vector2(r.end.x + 70, height_at.call(r.end.x + 70) + 4), 48.0, -5)
 	var hx := _flattest(height_at, 2600.0, 4000.0, 480.0)
-	r = building(main, tex("house.png"), hx, 230.0, height_at)
+	r = building(main, tex("house.png" if desert_k(hx) < 0.5 else "adobe.png"), hx, 230.0 if desert_k(hx) < 0.5 else 200.0, height_at)
 	used.append(Vector2(r.position.x - 40, r.end.x + 40))
 	# Desierto: casa de adobe, molino con depósito y cabaña minera
 	hx = _flattest(height_at, 5300.0, 6200.0, 480.0)
-	r = building(main, tex("adobe.png"), hx, 200.0, height_at)
+	r = building(main, tex("adobe.png" if desert_k(hx) > 0.5 else "house.png"), hx, 200.0 if desert_k(hx) > 0.5 else 230.0, height_at)
 	used.append(Vector2(r.position.x - 40, r.end.x + 40))
 	hx = _flattest(height_at, 6700.0, 7600.0, 440.0)
 	r = building(main, tex("windmill.png"), hx, 240.0, height_at)
@@ -448,12 +448,16 @@ static func decorate_route(main: Node2D, height_at: Callable, load_zone: Vector2
 	for d in [[DESERT_A + 380.0, ROCK_ARCH, 300.0], [5900.0, ROCK_HOODOO, 330.0], [6450.0, ROCK_BOULDERS, 190.0],
 			[7750.0, ROCK_OUTCROP, 250.0], [pad_zone.y + 1000.0, ROCK_HOODOO, 280.0]]:
 		var rx: float = d[0]
+		if desert_k(rx) < 0.5 or rx > world_x.y - 100.0:
+			continue
 		var rreg: Rect2i = d[1]
 		var rs := prop(main, rocks, rreg, Vector2(rx, height_at.call(rx) + 14), d[2], -9, false, rtint)
 		used.append(Vector2(rs.position.x - 20, rs.position.x + rreg.size.x * rs.scale.x + 20))
 	# Cartel de rancho a la entrada del desierto
 	var dsigns := tex("dsigns.png")
 	var rx2 := DESERT_A + 760.0
+	if rx2 < world_x.x or rx2 > world_x.y:
+		rx2 = load_zone.y + 900.0 if desert_k(load_zone.y) > 0.5 else -99999.0
 	var ranch := prop(main, dsigns, DSIGN_RANCH, Vector2(rx2, height_at.call(rx2) + 6), 150.0, -2)
 	var lab := Label.new()
 	lab.text = "CAÑÓN ROJO"
@@ -465,6 +469,8 @@ static func decorate_route(main: Node2D, height_at: Callable, load_zone: Vector2
 	lab.size = Vector2(320, 140)
 	ranch.add_child(lab)
 	used.append(Vector2(rx2 - 80, rx2 + 80))
+	if rx2 < -9999.0:
+		ranch.visible = false
 
 	# Postes de la luz con cables combados
 	var pole := tex("pole.png")

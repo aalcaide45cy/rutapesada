@@ -1,6 +1,6 @@
 class_name Settings
 extends RefCounted
-## Opciones del juego: teclas, resolución, modo del freno de mano y volumen.
+## Opciones del juego: teclas, gráficos, sonido (por buses) y ajustes de juego.
 ## Se guardan en user://ajustes.cfg (en Windows: %APPDATA%\Godot\app_userdata\Ruta Pesada).
 
 const PATH := "user://ajustes.cfg"
@@ -65,6 +65,27 @@ static var handbrake_toggle := false     # false = mantener pulsado, true = puls
 static var volume := 0.8
 static var show_legend := true
 static var zoom := 0.95                 # zoom de la cámara (más = camión más grande)
+# Gráficos
+static var vsync := true
+static var max_fps := 0                  # 0 = sin límite
+static var effects := 2                  # 0 bajo, 1 medio, 2 alto (partículas, luces, lluvia)
+static var borderless := false
+# Sonido (0..1 por bus)
+static var vol_master := 0.9
+static var vol_engine := 0.85
+static var vol_sfx := 0.8
+static var vol_ambient := 0.7
+static var vol_music := 0.5
+static var engine_recorded := true       # true = motor grabado (Higgsfield), false = sintetizado
+# Juego
+static var default_auto := true          # caja automática al empezar
+static var difficulty := 1               # 0 relajado, 1 normal, 2 realista (consumo y daños)
+
+const BUS_ENGINE := "Motor"
+const BUS_SFX := "Efectos"
+const BUS_AMBIENT := "Ambiente"
+const BUS_MUSIC := "Musica"
+const FPS_OPTIONS := [0, 30, 60, 120, 144, 240]
 static var _loaded := false
 
 static func label_of(action: String) -> String:
@@ -146,6 +167,18 @@ static func load_all() -> void:
 		volume = cfg.get_value("audio", "volumen", volume)
 		show_legend = cfg.get_value("control", "leyenda", show_legend)
 		zoom = cfg.get_value("video", "zoom", zoom)
+		vsync = cfg.get_value("video", "vsync", vsync)
+		max_fps = cfg.get_value("video", "max_fps", max_fps)
+		effects = cfg.get_value("video", "efectos", effects)
+		borderless = cfg.get_value("video", "sin_bordes", borderless)
+		vol_master = cfg.get_value("audio", "general", vol_master)
+		vol_engine = cfg.get_value("audio", "motor", volume)
+		vol_sfx = cfg.get_value("audio", "efectos", vol_sfx)
+		vol_ambient = cfg.get_value("audio", "ambiente", vol_ambient)
+		vol_music = cfg.get_value("audio", "musica", vol_music)
+		engine_recorded = cfg.get_value("audio", "motor_grabado", engine_recorded)
+		default_auto = cfg.get_value("juego", "caja_auto", default_auto)
+		difficulty = cfg.get_value("juego", "dificultad", difficulty)
 	if cfg.get_value("video", "auto_resolucion_v2", false) != true:
 		_pick_resolution_for_screen()
 		save()
@@ -163,6 +196,18 @@ static func save() -> void:
 	cfg.set_value("version", "teclas", 2)
 	cfg.set_value("video", "zoom", zoom)
 	cfg.set_value("video", "auto_resolucion_v2", true)
+	cfg.set_value("video", "vsync", vsync)
+	cfg.set_value("video", "max_fps", max_fps)
+	cfg.set_value("video", "efectos", effects)
+	cfg.set_value("video", "sin_bordes", borderless)
+	cfg.set_value("audio", "general", vol_master)
+	cfg.set_value("audio", "motor", vol_engine)
+	cfg.set_value("audio", "efectos", vol_sfx)
+	cfg.set_value("audio", "ambiente", vol_ambient)
+	cfg.set_value("audio", "musica", vol_music)
+	cfg.set_value("audio", "motor_grabado", engine_recorded)
+	cfg.set_value("juego", "caja_auto", default_auto)
+	cfg.set_value("juego", "dificultad", difficulty)
 	cfg.save(PATH)
 
 ## Primera vez: elige la ventana más grande que quepa en la pantalla (en 4K, 2560×1440;
@@ -178,8 +223,11 @@ static func _pick_resolution_for_screen() -> void:
 	resolution = best
 
 static func apply_video() -> void:
+	Engine.max_fps = max_fps
 	if DisplayServer.get_name() == "headless":
 		return
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED)
+	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, borderless and not fullscreen)
 	if fullscreen:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 	else:
@@ -187,3 +235,30 @@ static func apply_video() -> void:
 		DisplayServer.window_set_size(resolution)
 		var screen := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
 		DisplayServer.window_set_position(screen.position + (screen.size - resolution) / 2)
+
+## Crea los buses de sonido (si no existen) y aplica los volúmenes.
+static func apply_audio() -> void:
+	for b in [BUS_ENGINE, BUS_SFX, BUS_AMBIENT, BUS_MUSIC]:
+		if AudioServer.get_bus_index(b) < 0:
+			AudioServer.add_bus()
+			var i := AudioServer.bus_count - 1
+			AudioServer.set_bus_name(i, b)
+			AudioServer.set_bus_send(i, "Master")
+	_bus_vol("Master", vol_master)
+	_bus_vol(BUS_ENGINE, vol_engine)
+	_bus_vol(BUS_SFX, vol_sfx)
+	_bus_vol(BUS_AMBIENT, vol_ambient)
+	_bus_vol(BUS_MUSIC, vol_music)
+
+static func _bus_vol(bus: String, v: float) -> void:
+	var i := AudioServer.get_bus_index(bus)
+	if i >= 0:
+		AudioServer.set_bus_volume_db(i, linear_to_db(maxf(v, 0.0001)))
+		AudioServer.set_bus_mute(i, v <= 0.001)
+
+## Daños y consumo según la dificultad.
+static func damage_scale() -> float:
+	return [0.5, 1.0, 1.5][clampi(difficulty, 0, 2)]
+
+static func fuel_scale() -> float:
+	return [0.6, 1.0, 1.25][clampi(difficulty, 0, 2)]
