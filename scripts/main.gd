@@ -215,19 +215,7 @@ func _build_terrain() -> void:
 	var col := CollisionPolygon2D.new()
 	col.polygon = pts
 	ground.add_child(col)
-	Util.add_poly(ground, pts, Color(0.42, 0.33, 0.22))
-	var grass := Line2D.new()
-	grass.points = top
-	grass.width = 16
-	grass.default_color = Color(0.36, 0.62, 0.27)
-	grass.position.y = 6
-	ground.add_child(grass)
-	var road := Line2D.new()
-	road.points = top
-	road.width = 6
-	road.default_color = Color(0.3, 0.3, 0.32)
-	road.position.y = 2
-	ground.add_child(road)
+	WorldArt.dress_terrain(ground, pts, top)
 	# Muros en los extremos
 	Util.add_box(ground, Vector2(60, 1600), Vector2(WORLD_X.x + 30, GROUND_Y - 600), Color(0.3, 0.25, 0.2))
 	Util.add_box(ground, Vector2(60, 1600), Vector2(WORLD_X.y - 30, GROUND_Y - 600), Color(0.3, 0.25, 0.2))
@@ -236,61 +224,31 @@ func _build_terrain() -> void:
 	x = 0.0
 	while x < WORLD_X.y - 200:
 		var gy := height_at(x)
-		Util.add_poly(self, Util.rect_points(Vector2(6, 70), Vector2(x, gy - 35)), Color(0.85, 0.85, 0.85), -2)
+		WorldArt.marker(self, Vector2(x, gy))
 		_label(str(m) + " m", Vector2(x - 20, gy - 95), 16, Color(1, 1, 1), -2)
 		x += 20.0 * PX_PER_M
 		m += 20
+	# Granja, casas, postes, señales y, fuera de todo eso, árboles, arbustos y rocas
+	var used := WorldArt.decorate_route(self, height_at, LOAD_ZONE, FUEL_ZONE, PAD_ZONE, WORLD_X)
+	used.append_array([Vector2(LOAD_ZONE.x - 480, FUEL_ZONE.y + 140), Vector2(PAD_ZONE.x - 300, PAD_ZONE.y + 160)])
+	WorldArt.scatter_props(self, height_at, WORLD_X.x + 60, WORLD_X.y - 80, used)
 
 func _build_background() -> void:
-	var far := Parallax2D.new()
-	far.scroll_scale = Vector2(0.25, 0.6)
-	far.z_index = -20
-	add_child(far)
-	var pts := PackedVector2Array()
-	for i in 121:
-		var x := -1200.0 + i * 50.0
-		pts.append(Vector2(x, 380 + sin(x * 0.004) * 70 + sin(x * 0.011) * 25))
-	pts.append(Vector2(4800, 1400))
-	pts.append(Vector2(-1200, 1400))
-	Util.add_poly(far, pts, Color(0.48, 0.62, 0.72))
-	var mid := Parallax2D.new()
-	mid.scroll_scale = Vector2(0.5, 0.8)
-	mid.z_index = -15
-	add_child(mid)
-	pts = PackedVector2Array()
-	for i in 141:
-		var x := -1200.0 + i * 50.0
-		pts.append(Vector2(x, 470 + sin(x * 0.006 + 2.0) * 50))
-	pts.append(Vector2(5800, 1400))
-	pts.append(Vector2(-1200, 1400))
-	Util.add_poly(mid, pts, Color(0.42, 0.58, 0.45))
-	for i in 12:
-		var c := Vector2(-800 + i * 520, 120 + (i % 3) * 50)
-		Util.add_poly(far, Util.circle_points(34, 16, c), Color(1, 1, 1, 0.9))
-		Util.add_poly(far, Util.circle_points(26, 16, c + Vector2(38, 8)), Color(1, 1, 1, 0.9))
-		Util.add_poly(far, Util.circle_points(22, 16, c + Vector2(-34, 10)), Color(1, 1, 1, 0.9))
+	WorldArt.build_background(self)
 
 func _build_zones() -> void:
-	# Zona de carga: pórtico
+	# Zona de carga: pórtico con tolva (la boca queda en el centro de la zona)
 	var lz := LOAD_ZONE
-	Util.add_poly(self, Util.rect_points(Vector2(lz.y - lz.x, 8), Vector2((lz.x + lz.y) * 0.5, GROUND_Y + 2)), Color(0.2, 0.5, 0.9), 1)
-	for px in [lz.x, lz.y]:
-		Util.add_poly(self, Util.rect_points(Vector2(14, 250), Vector2(px, GROUND_Y - 125)), Color(0.25, 0.4, 0.7), -3)
-	Util.add_poly(self, Util.rect_points(Vector2(lz.y - lz.x + 30, 20), Vector2((lz.x + lz.y) * 0.5, GROUND_Y - 250)), Color(0.25, 0.4, 0.7), -3)
-	_label("ZONA DE CARGA  [L]", Vector2(lz.x + 140, GROUND_Y - 290), 26, Color(0.1, 0.2, 0.5), -3)
-	# Surtidor
+	WorldArt.loading_station(self, (lz.x + lz.y) * 0.5, GROUND_Y)
+	_sign_label("ZONA DE CARGA  [L]", Vector2((lz.x + lz.y) * 0.5, GROUND_Y - 560))
+	# Gasolinera
 	var fx := (FUEL_ZONE.x + FUEL_ZONE.y) * 0.5
-	Util.add_poly(self, Util.rect_points(Vector2(40, 90), Vector2(fx, GROUND_Y - 45)), Color(0.8, 0.15, 0.15), -3)
-	Util.add_poly(self, Util.rect_points(Vector2(26, 20), Vector2(fx, GROUND_Y - 70)), Color(0.95, 0.95, 0.9), -3)
-	_label("GASOLINA [F]", Vector2(fx - 60, GROUND_Y - 130), 22, Color(0.6, 0.05, 0.05), -3)
+	WorldArt.fuel_station(self, fx, GROUND_Y)
+	_sign_label("GASOLINA  [F]", Vector2(fx, GROUND_Y - 305))
 	# Zona de descarga
 	var pz := PAD_ZONE
-	Util.add_poly(self, Util.rect_points(Vector2(pz.y - pz.x, 10), Vector2((pz.x + pz.y) * 0.5, height_at(pz.x) + 3)), Color(0.95, 0.75, 0.1), 1)
-	for i in 8:
-		var sx := pz.x + i * (pz.y - pz.x) / 8.0
-		Util.add_poly(self, PackedVector2Array([Vector2(sx, GROUND_Y - 2), Vector2(sx + 30, GROUND_Y - 2), Vector2(sx + 50, GROUND_Y + 8), Vector2(sx + 20, GROUND_Y + 8)]), Color(0.15, 0.15, 0.15), 2)
-	Util.add_poly(self, Util.rect_points(Vector2(10, 200), Vector2(pz.x - 40, GROUND_Y - 100)), Color(0.5, 0.4, 0.1), -3)
-	_label("DESCARGA  [mantén E]", Vector2(pz.x + 120, GROUND_Y - 200), 26, Color(0.45, 0.3, 0.0), -3)
+	WorldArt.dump_site(self, (pz.x + pz.y) * 0.5, height_at(pz.x))
+	_sign_label("DESCARGA  [mantén E]", Vector2((pz.x + pz.y) * 0.5, GROUND_Y - 300))
 	pad_area = Area2D.new()
 	pad_area.collision_layer = 0
 	pad_area.collision_mask = Util.L_CRATE
@@ -301,6 +259,14 @@ func _build_zones() -> void:
 	cs.shape = r
 	cs.position = Vector2((pz.x + pz.y) * 0.5, GROUND_Y - 70)
 	pad_area.add_child(cs)
+
+## Rótulo blanco con contorno, centrado en `center`.
+func _sign_label(text: String, center: Vector2) -> Label:
+	var l := _label(text, center, 28, Color(1, 0.97, 0.88), -2)
+	l.add_theme_color_override("font_outline_color", Color(0.1, 0.08, 0.05))
+	l.add_theme_constant_override("outline_size", 8)
+	l.position.x -= l.get_minimum_size().x * 0.5
+	return l
 
 func _label(text: String, pos: Vector2, size: int, color: Color, z := 0) -> Label:
 	var l := Label.new()
@@ -320,6 +286,8 @@ func _spawn_vehicle(truck_pos: Vector2) -> void:
 	trailer = Trailer.new()
 	add_child(trailer)
 	trailer.build(truck_pos + Truck.HITCH_LOCAL - Trailer.HITCH_LOCAL)
+	VehicleArt.skin_truck(truck)
+	VehicleArt.skin_trailer(trailer)
 	if not "--noattach" in OS.get_cmdline_user_args(): _attach()
 	start_x = truck.chassis.global_position.x
 	cam = Camera2D.new()
@@ -436,10 +404,8 @@ func _spawn_crate(pos: Vector2, rot: float) -> void:
 	c.collision_mask = Util.L_TERRAIN | Util.L_VEHICLE | Util.L_CRATE
 	c.physics_material_override = Util.material(0.5)
 	c.set_meta("idle", 0.0)
-	var col := Color(0.62, 0.42, 0.22).lerp(Color(0.75, 0.55, 0.3), randf())
-	Util.add_box(c, Vector2(32, 32), Vector2.ZERO, col)
-	Util.add_poly(c, PackedVector2Array([Vector2(-14, -12), Vector2(-12, -14), Vector2(14, 12), Vector2(12, 14)]), col.darkened(0.35))
-	Util.add_poly(c, PackedVector2Array([Vector2(12, -14), Vector2(14, -12), Vector2(-12, 14), Vector2(-14, 12)]), col.darkened(0.35))
+	Util.add_box(c, Vector2(32, 32), Vector2.ZERO, Color.WHITE, false)
+	VehicleArt.skin_crate(c)
 	add_child(c)
 	crates.append(c)
 
