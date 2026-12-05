@@ -8,8 +8,8 @@ extends Node2D
 ## Los daños se acumulan en sys.dmg_chassis y se reparan en la gasolinera.
 ## Dibujo con polígonos sencillos; el hilo de arte puede vestirlos (grupos "obstacle" y "bridge").
 
-const MOUND_H := 56.0          # px sobre la calzada (1,4 m): solo pasa con la suspensión alta
-const MOUND_W := 400.0
+const MOUND_H := 64.0          # px sobre la calzada (1,6 m): solo pasa con la suspensión alta
+const MOUND_W := 520.0
 const BRIDGE_CLEAR := 158.5    # px libres bajo el tablero (3,96 m): la cabina mide 161 px con la suspensión normal
                                # y 155 con la baja (Truck.SUSP_LOW_MIN = 40): solo pasa bajándola
 const BRIDGE_W := 150.0
