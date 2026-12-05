@@ -22,4 +22,14 @@ func _init() -> void:
 				prev = r
 				x += 20.0
 			print("%-9s seed%d  %.1f km  rampa máx %.1f%% (límite %d)  alt %d..%d px  subida total %d px  montículos %d puentes %d  (%d ms)" % [m.id, sd, MapDB.route_km(m), best * 100.0, MapDB.max_grade(m), lo, hi, climb, lay.mounds.size(), lay.bridges.size(), ms])
+			var st := PackedStringArray()
+			for o in lay.stops:
+				st.append("%s@%.1f" % [o.kind, o.x / MapDB.KM_PX])
+			var li := PackedStringArray()
+			for z in lay.limits:
+				li.append("%d(%.1f-%.1f)" % [z[2], z[0] / MapDB.KM_PX, z[1] / MapDB.KM_PX])
+			var ra := PackedStringArray()
+			for r in lay.radars:
+				ra.append("%d@%.1f%s" % [r.kmh, r.x / MapDB.KM_PX, "?" if r.hidden else ""])
+			print("    paradas: ", ", ".join(st), "\n    límites: ", " ".join(li), "\n    radares: ", ", ".join(ra), "  cuestas: ", lay.climbs.size())
 	quit()

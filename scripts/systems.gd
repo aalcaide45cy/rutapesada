@@ -50,7 +50,8 @@ var odo_km := 284516.0                # cuentakilómetros (el camión no es nuev
 var drive_min := 0.0
 var break_min := 0.0
 var day_drive_min := 0.0
-var tacho_fined := false
+var oil_c := 20.0                    # temperatura del aceite (°C)
+var gearbox_c := 20.0                 # temperatura de la caja de cambios (°C)
 
 # ---- Crucero / limitador
 var cruise_on := false
@@ -248,21 +249,13 @@ func update(delta: float, throttle_in: float, brake_in: bool) -> float:
 
 	odo_km += kmh * delta / 3600.0
 
-	# Tacógrafo
-	if running and kmh > 2.0:
-		drive_min += minutes
-		day_drive_min += minutes
-		break_min = 0.0
-	else:
-		break_min += minutes
-		if break_min >= BREAK_MIN and drive_min > 0.0:
-			drive_min = 0.0
-			tacho_fined = false
-			message.emit("Pausa de 45 min completada: tacógrafo a cero")
-	if drive_min > DRIVE_LIMIT_MIN and not tacho_fined:
-		tacho_fined = true
-		message.emit("¡Infracción! Más de 4 h 30 min sin pausa de 45 min. Multa de $50")
-		get_parent().money -= 50
+	# Tacógrafo: lo lleva RouteRules (comprimido, con áreas de descanso y multas)
+
+	# Aceite y caja de cambios: siguen al motor con retraso
+	var oil_target := (coolant + 8.0 + truck.engine_load * 18.0) if running else coolant
+	oil_c = move_toward(oil_c, oil_target, delta * (0.25 + absf(oil_target - oil_c) * 0.01))
+	var gb_target := AMBIENTE() + (35.0 + truck.engine_load * 30.0 + truck.clutch_slip * 40.0) * clampf(kmh / 20.0 + 0.3, 0.0, 1.0) if running else AMBIENTE()
+	gearbox_c = move_toward(gearbox_c, gb_target, delta * 0.18)
 
 	# Averías por maltrato
 	if coolant > 112.0:

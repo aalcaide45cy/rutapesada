@@ -182,6 +182,8 @@ func _build_jobs() -> void:
 		facts.append("con montículos")
 	if not m.bridges.is_empty():
 		facts.append("con puentes bajos")
+	facts.append("límite general %d km/h, con radares" % int(m.get("vlim", 80)))
+	facts.append("gasolineras y áreas de descanso en ruta")
 	facts.append("paga ×%.1f" % float(m.pay))
 	var fl := HudTheme.label(" · ".join(facts), 13, HudTheme.INK_FAINT)
 	fl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -192,6 +194,18 @@ func _build_jobs() -> void:
 	rq.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rq.custom_minimum_size = Vector2(320, 0)
 	maps.add_child(rq)
+	# Tacógrafo: lo conducido se arrastra al encargo siguiente; el tiempo en la base cuenta como pausa
+	var tch = Game.data.get("tacho", {})
+	if tch is Dictionary and float(tch.get("drive", 0.0)) > 1.0:
+		var away := Time.get_unix_time_from_system() - float(tch.get("at", 0.0))
+		var tl := HudTheme.label("", 13, HudTheme.INFO)
+		if away >= RouteRules.HUB_REST_SECS:
+			tl.text = "Tacógrafo: ya has descansado, empezarás de cero."
+		else:
+			tl.text = "Tacógrafo: llevas %s conducidas. Si esperas en la base unos %d s más antes de salir, contará como la pausa de 45 min." % [RouteRules._hm(float(tch.drive)), int(ceil(RouteRules.HUB_REST_SECS - away))]
+		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tl.custom_minimum_size = Vector2(320, 0)
+		maps.add_child(tl)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	maps.add_child(spacer)
@@ -631,7 +645,22 @@ func _show_result(r: Dictionary) -> void:
 		lines.append("Penalizaciones: −%s" % UiKit.money_text(int(r.penalty)))
 	for n in r.get("notes", []):
 		lines.append("· " + n)
-	lines.append("[b]Total: %s[/b]   ·   +%d XP" % [UiKit.money_text(int(r.get("net", 0))), int(r.get("xp", 0))])
+	lines.append("[b]Total del encargo: %s[/b]   ·   +%d XP" % [UiKit.money_text(int(r.get("net", 0))), int(r.get("xp", 0))])
+	# Gastos pagados en ruta (ya descontados al momento)
+	var trip: Dictionary = r.get("trip", {})
+	if not trip.is_empty():
+		var spent := int(trip.get("fines_total", 0)) + int(trip.get("fuel_cost", 0))
+		if float(trip.get("fuel_l", 0.0)) + float(trip.get("adblue_l", 0.0)) > 0.5:
+			lines.append("Repostado en ruta: %d L de gasóleo y %d L de AdBlue (−%s)" % [int(trip.fuel_l), int(trip.adblue_l), UiKit.money_text(int(trip.fuel_cost))])
+		var fl: Array = trip.get("fines", [])
+		if fl.is_empty():
+			lines.append("Sin multas. ¡Conducción ejemplar!")
+		else:
+			lines.append("Multas: −%s" % UiKit.money_text(int(trip.fines_total)))
+			for f in fl:
+				lines.append("   · %s: −%s" % [f.reason, UiKit.money_text(int(f.amount))])
+		if spent > 0:
+			lines.append("[b]Balance del viaje: %s[/b]" % UiKit.money_text(int(r.get("net", 0)) - spent))
 	if float(r.get("damage", 0.0)) > 0.5:
 		lines.append("Daños del viaje: %d %%" % int(r.damage))
 	if r.get("leveled", false):

@@ -1,0 +1,353 @@
+class_name RouteRules
+extends Node
+## Normas de la ruta: límites de velocidad con radares (multas), áreas de servicio (repostar
+## poco a poco manteniendo la tecla, reparar y descansar) y el tacógrafo comprimido, que se
+## guarda en la partida y sigue contando en el encargo siguiente.
+
+## Tacógrafo comprimido: 4 h 30 de conducción son entre 7 y 17 min reales según la zona ("tacho_s" del
+## mapa: así cada ruta pide 1 o 2 paradas); la pausa de 45 min ≈ 12 s parado con el freno de mano en un
+## área de descanso o una gasolinera (o en cualquier sitio con el motor apagado).
+const TACHO_REST_RATE := 45.0 / 12.0
+const TACHO_WARN_MIN := 225.0           # a partir de 3 h 45 se avisa de que hay que parar
+const TACHO_FINE_EVERY := 30.0          # otra multa por cada 30 min más sin parar
+## Fuera de la ruta (en la base, en los menús o con el juego cerrado) este tiempo cuenta como pausa completa.
+const HUB_REST_SECS := 40.0
+const PUMP_TIME := 9.0                  # segundos para llenar un depósito vacío
+const FUEL_HALF := 200.0                # zona del surtidor (a cada lado del surtidor)
+const REST_HALF := 360.0                # zona de aparcamiento del área de descanso
+const RADAR_TOL := 3                    # margen del radar (km/h)
+
+static var free_tacho := {"drive": 0.0, "at": 0.0}   # sin partida (modo libre): se conserva al reiniciar
+
+var main: Node
+var map: Dictionary
+var stops: Array = []                   # {x, kind: fuel|rest, price, base}
+var radars: Array = []
+var pay_k := 1.0
+var drive_rate := 270.0 / 600.0         # minutos de tacógrafo por segundo conduciendo (según la zona)
+var limit := 80                         # límite del tramo actual
+var over_time := 0.0                    # segundos seguidos por encima del límite
+var fines: Array = []                   # [{amount, reason}]
+var fines_total := 0
+var fuel_litres := 0.0                  # repostado en este viaje
+var fuel_cost := 0.0
+var adblue_litres := 0.0
+var pump_litres := 0.0                  # surtidor: lo que marca esta vez
+var pump_adblue := 0.0
+var pump_cost := 0.0
+var pumping := false
+var resting := false
+var _owed := 0.0                        # céntimos acumulados aún sin cobrar
+var _prev_x := -1.0e9
+var _tacho_fines := 0
+var _warned := 0
+var _pump_idle := 0.0
+var _flash: ColorRect
+var pump_panel: PanelContainer
+var pump_label: RichTextLabel
+
+func setup(m: Node, hud_root: Control) -> void:
+	main = m
+	map = main.map
+	pay_k = float(map.get("pay", 1.0))
+	drive_rate = TruckSystems.DRIVE_LIMIT_MIN / float(map.get("tacho_s", 600.0))
+	stops = [{"x": (main.FUEL_ZONE.x + main.FUEL_ZONE.y) * 0.5, "kind": "fuel", "price": MapDB.FUEL_PRICE, "base": true}]
+	if not main.flat_test:
+		stops += MapDB.stops(map)
+		radars = MapDB.radars(map)
+	if "--radar-test" in OS.get_cmdline_user_args():     # pruebas: un radar de 10 km/h al salir
+		radars = [{"x": 2600.0, "kmh": 10, "hidden": false}]
+	_load_tacho()
+	# Destello del radar
+	_flash = ColorRect.new()
+	_flash.color = Color(1, 1, 1, 0)
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hud_root.add_child(_flash)
+	# Surtidor: litros y dinero en vivo
+	pump_panel = PanelContainer.new()
+	pump_panel.add_theme_stylebox_override("panel", HudTheme.panel(12, 14.0, HudTheme.GOOD))
+	pump_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pump_panel.visible = false
+	hud_root.add_child(pump_panel)
+	pump_label = RichTextLabel.new()
+	pump_label.bbcode_enabled = true
+	pump_label.fit_content = true
+	pump_label.scroll_active = false
+	pump_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	pump_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pump_label.add_theme_font_override("normal_font", HudTheme.FONT_SEMI)
+	pump_label.add_theme_font_override("bold_font", HudTheme.FONT_BOLD)
+	pump_label.add_theme_font_override("mono_font", HudTheme.FONT_BOLD)
+	pump_label.add_theme_font_size_override("normal_font_size", 15)
+	pump_label.add_theme_font_size_override("bold_font_size", 15)
+	pump_label.add_theme_font_size_override("mono_font_size", 20)
+	pump_panel.add_child(pump_label)
+
+# ---------------------------------------------------------------- mundo
+## Señales de límite, radares, gasolineras y áreas de descanso a lo largo de la ruta.
+func build_world(parent: Node2D) -> void:
+	if main.flat_test:
+		return
+	var h: Callable = main.height_at
+	var end_x: float = main.PAD_ZONE.x
+	var prev := -1
+	for z in MapDB.limits(map):
+		var v: int = z[2]
+		if v != prev and z[0] < end_x:
+			var sx: float = maxf(float(z[0]), 200.0) + 60.0
+			RoadSign.make(parent, "limit", Vector2(sx, h.call(sx) + 6), v)
+		prev = v
+	for r in radars:
+		var rx: float = r.x
+		RoadSign.make(parent, "radar", Vector2(rx, h.call(rx) + 6))
+		if not r.hidden:
+			var wx := rx - 1200.0
+			RoadSign.make(parent, "radar_warn", Vector2(wx, h.call(wx) + 6))
+	for st in stops:
+		if st.get("base", false):
+			continue
+		var x: float = st.x
+		var ahead := x - 3000.0
+		var name := "Gasolinera" if st.kind == "fuel" else "Área de descanso"
+		RoadSign.make(parent, "services", Vector2(ahead, h.call(ahead) + 6), 0, "%s a %d m" % [name, int(3000.0 / 20.0)], "fuel" if st.kind == "fuel" else "rest")
+		if st.kind == "fuel":
+			WorldArt.fuel_station(parent, x, h.call(x))
+			main._sign_label("GASOLINERA  [mantén %s]" % Settings.keys_text("refuel"), Vector2(x, h.call(x) - 305))
+		else:
+			RoadSign.make(parent, "services", Vector2(x - REST_HALF, h.call(x - REST_HALF) + 6), 0, "Aparca y descansa", "rest")
+			RoadSign.make(parent, "rest_area", Vector2(x + 80.0, h.call(x + 80.0) + 4))
+			main._sign_label("ÁREA DE DESCANSO", Vector2(x, h.call(x) - 260))
+
+# ---------------------------------------------------------------- consultas
+func stop_at(x: float) -> Dictionary:
+	for st in stops:
+		var half := FUEL_HALF if st.kind == "fuel" else REST_HALF
+		if absf(x - float(st.x)) < half:
+			return st
+	return {}
+
+func fuel_stop_at(x: float) -> Dictionary:
+	var st := stop_at(x)
+	return st if st.get("kind", "") == "fuel" else {}
+
+## Parado aquí, ¿cuenta como pausa? (áreas de descanso, gasolineras y el pórtico de carga)
+func can_rest_at(x: float) -> bool:
+	return not stop_at(x).is_empty() or main._in_zone(x, main.LOAD_ZONE)
+
+## Siguiente parada donde se puede descansar, por delante de x (o {}).
+func next_rest(x: float) -> Dictionary:
+	for st in stops:
+		if float(st.x) > x + 50.0 and not st.get("base", false):
+			return st
+	return {}
+
+func next_fuel(x: float) -> Dictionary:
+	for st in stops:
+		if float(st.x) > x + 50.0 and st.kind == "fuel" and not st.get("base", false):
+			return st
+	return {}
+
+func tacho_left_min() -> float:
+	return TruckSystems.DRIVE_LIMIT_MIN - main.sys.drive_min
+
+# ---------------------------------------------------------------- simulación
+func update(delta: float) -> void:
+	var sys: TruckSystems = main.sys
+	var truck: Truck = main.truck
+	var x: float = truck.chassis.global_position.x
+	var kmh := absf(truck.speed()) / TruckSystems.PX_PER_KMH
+	limit = MapDB.limit_at(map, x) if not main.flat_test else 90
+	# Exceso de velocidad (aviso en la guía) y radares
+	if kmh > limit + RADAR_TOL:
+		over_time += delta
+	else:
+		over_time = 0.0
+	if not main.job_closed:
+		for r in radars:
+			var rx: float = r.x
+			if _prev_x < rx and x >= rx and kmh > float(r.kmh) + RADAR_TOL:
+				_radar_fine(kmh, int(r.kmh), r.hidden)
+	_prev_x = x
+	# Tacógrafo
+	var running := truck.engine_running
+	resting = false
+	if running and kmh > 2.0:
+		sys.drive_min += delta * drive_rate
+		sys.day_drive_min += delta * drive_rate
+		sys.break_min = 0.0
+	elif kmh < 1.0 and main.handbrake and (can_rest_at(x) or not running):
+		resting = sys.drive_min > 0.0
+		if resting:
+			sys.break_min += delta * TACHO_REST_RATE
+			if sys.break_min >= TruckSystems.BREAK_MIN:
+				sys.drive_min = 0.0
+				sys.break_min = 0.0
+				_tacho_fines = 0
+				_warned = 0
+				main.show_msg("Pausa de 45 min hecha: tacógrafo a cero. ¡Buen viaje!")
+	elif kmh >= 1.0:
+		sys.break_min = 0.0
+	var dm := sys.drive_min
+	if dm > TACHO_WARN_MIN and _warned == 0:
+		_warned = 1
+		main.show_msg("Tacógrafo: te quedan 45 min de conducción. Para en la próxima área de descanso")
+	var over_n := int(floor((dm - TruckSystems.DRIVE_LIMIT_MIN) / TACHO_FINE_EVERY)) + 1 if dm > TruckSystems.DRIVE_LIMIT_MIN else 0
+	if over_n > _tacho_fines and not main.job_closed:
+		_tacho_fines = over_n
+		var amount := _round_fine(150.0 * pay_k * over_n)
+		_fine(amount, "Tacógrafo: %s sin la pausa de 45 min" % _hm(dm))
+	_save_tacho()
+	# Surtidor
+	var want: bool = Input.is_action_pressed("refuel") or main.ap_refuel
+	var st := fuel_stop_at(x)
+	pumping = false
+	if want and not st.is_empty():
+		_pump(delta, st)
+	elif not want:
+		_pump_idle += delta
+	_update_panel(st, x)
+	if _flash.color.a > 0.0:
+		_flash.color.a = maxf(0.0, _flash.color.a - delta * 2.5)
+
+func _pump(delta: float, st: Dictionary) -> void:
+	var sys: TruckSystems = main.sys
+	if absf(main.truck.speed()) > 8.0:
+		return
+	if not main.handbrake:
+		if _pump_idle > 0.5:
+			main.show_msg("Pon el freno de mano (%s) para repostar" % Settings.keys_text("handbrake"))
+		_pump_idle = 0.0
+		return
+	if _pump_idle > 2.0:
+		pump_litres = 0.0              # nueva visita al surtidor: el contador vuelve a cero
+		pump_adblue = 0.0
+		pump_cost = 0.0
+	_pump_idle = 0.0
+	var price: float = st.get("price", MapDB.FUEL_PRICE)
+	var cash: int = main._cash()
+	var room_f := sys.fuel_max - sys.fuel
+	var room_a := TruckSystems.ADBLUE_MAX - sys.adblue
+	if room_f < 0.05 and room_a < 0.05:
+		return
+	var l := 0.0
+	var cost := 0.0
+	if room_f >= 0.05:
+		l = minf(room_f, sys.fuel_max / PUMP_TIME * delta)
+		cost = l * price
+		if cost > cash - _owed + 0.001:
+			main.show_msg("No tienes dinero para más gasóleo")
+			return
+		sys.fuel += l
+		pump_litres += l
+		fuel_litres += l
+	else:
+		l = minf(room_a, TruckSystems.ADBLUE_MAX / 4.0 * delta)
+		cost = l * price * 0.55
+		if cost > cash - _owed + 0.001:
+			main.show_msg("No tienes dinero para más AdBlue")
+			return
+		sys.adblue += l
+		pump_adblue += l
+		adblue_litres += l
+	pumping = true
+	pump_cost += cost
+	fuel_cost += cost
+	_owed += cost
+	if _owed >= 1.0:
+		var whole := int(floor(_owed))
+		main._pay(whole)
+		_owed -= whole
+
+func repair() -> void:
+	var sys: TruckSystems = main.sys
+	if fuel_stop_at(main.truck.chassis.global_position.x).is_empty():
+		main.show_msg("Las reparaciones se hacen en las gasolineras")
+		return
+	if sys.damage_total() < 0.5:
+		main.show_msg("El camión no tiene averías")
+		return
+	var c := sys.repair_cost()
+	if main._cash() < c:
+		main.show_msg("Reparar cuesta %s y no te llega" % UiKit.money_text(c))
+		return
+	main._pay(c)
+	sys.repair_all()
+	main.show_msg("Camión reparado: %s" % UiKit.money_text(c))
+
+func _update_panel(st: Dictionary, x: float) -> void:
+	var show := not st.is_empty() and absf(main.truck.speed()) < 60.0
+	pump_panel.visible = show
+	if not show:
+		return
+	var sys: TruckSystems = main.sys
+	var price: float = st.get("price", MapDB.FUEL_PRICE)
+	var lines: PackedStringArray = []
+	lines.append("[color=#5fe08a][b]SURTIDOR[/b][/color]   gasóleo %.2f $/L · AdBlue %.2f $/L" % [price, price * 0.55])
+	lines.append("[code]%6.1f L   %s[/code]" % [pump_litres + pump_adblue, UiKit.money_text(int(round(pump_cost)))])
+	lines.append("Depósito %d / %d L   ·   AdBlue %d / %d L" % [int(sys.fuel), int(sys.fuel_max), int(sys.adblue), int(TruckSystems.ADBLUE_MAX)])
+	lines.append("Saldo: [b]%s[/b]" % UiKit.money_text(main._cash()))
+	var keys := "Mantén %s para repostar" % main._k("refuel")
+	if sys.damage_total() > 0.5:
+		keys += "  ·  %s reparar (%s)" % [main._k("repair"), UiKit.money_text(sys.repair_cost())]
+	lines.append(keys)
+	pump_label.text = "\n".join(lines)
+	pump_panel.reset_size()
+	# Debajo de la tarjeta del encargo (arriba a la izquierda), lejos de la leyenda y de la guía
+	pump_panel.position = Vector2(14.0, 192.0)
+
+# ---------------------------------------------------------------- multas
+func _round_fine(v: float) -> int:
+	return int(snappedf(v, 10.0))
+
+func _radar_fine(kmh: float, lim: int, hidden: bool) -> void:
+	var ex := kmh - lim
+	var base := 100.0 if ex <= 10.0 else (250.0 if ex <= 20.0 else (450.0 if ex <= 30.0 else 700.0))
+	var amount := _round_fine(base * pay_k)
+	_fine(amount, "%s: %d km/h en tramo de %d" % ["Control móvil" if hidden else "Radar", int(kmh), lim])
+	_flash.color.a = 0.75
+
+func _fine(amount: int, reason: String) -> void:
+	fines.append({"amount": amount, "reason": reason})
+	fines_total += amount
+	main._pay(amount)
+	main.show_msg("MULTA de %s · %s" % [UiKit.money_text(amount), reason])
+	if main.test_log:
+		print("MULTA %d %s" % [amount, reason])
+
+static func _hm(minutes: float) -> String:
+	return "%d:%02d" % [int(minutes) / 60, int(minutes) % 60]
+
+# ---------------------------------------------------------------- tacógrafo guardado
+func _store() -> Dictionary:
+	if Game.has_game():
+		if not (Game.data.get("tacho") is Dictionary):
+			Game.data["tacho"] = {"drive": 0.0, "at": 0.0}
+		return Game.data.tacho
+	return free_tacho
+
+func _load_tacho() -> void:
+	var t := _store()
+	var sys: TruckSystems = main.sys
+	sys.drive_min = float(t.get("drive", 0.0))
+	sys.day_drive_min = sys.drive_min
+	var at := float(t.get("at", 0.0))
+	var away := Time.get_unix_time_from_system() - at
+	if at > 0.0 and away >= HUB_REST_SECS and sys.drive_min > 0.0:
+		sys.drive_min = 0.0
+		main.show_msg.call_deferred("Has descansado entre encargos: tacógrafo a cero")
+	_tacho_fines = int(floor((sys.drive_min - TruckSystems.DRIVE_LIMIT_MIN) / TACHO_FINE_EVERY)) + 1 if sys.drive_min > TruckSystems.DRIVE_LIMIT_MIN else 0
+	_warned = 1 if sys.drive_min > TACHO_WARN_MIN else 0
+
+func _save_tacho() -> void:
+	var t := _store()
+	t["drive"] = main.sys.drive_min
+	t["at"] = Time.get_unix_time_from_system()
+
+## Resumen de gastos del viaje (para el resultado del encargo).
+func trip_summary() -> Dictionary:
+	if _owed > 0.0:
+		main._pay(int(ceil(_owed)))
+		_owed = 0.0
+	return {"fines": fines.duplicate(), "fines_total": fines_total, "fuel_l": fuel_litres,
+		"adblue_l": adblue_litres, "fuel_cost": int(round(fuel_cost))}

@@ -64,6 +64,7 @@ const SUSP_DEFAULT := 46.0
 const SUSP_RATE := 22.0              # px/s al subir o bajar
 const SUSP_STATIC := 11.0            # flecha estática: frecuencia propia ~1,5 Hz con cualquier carga
 const SUSP_ZETA := 0.32              # amortiguación (fracción de la crítica)
+const BUMP_STOP := 22.0              # px de fuelle por debajo de los cuales actúa el tope de goma
 const LEVEL_TAU := 2.2               # s: lo que tarda la válvula niveladora en corregir
 ## Fuera de la altura de marcha no se puede ir rápido (como el ECAS real: si te pasas, vuelve a la altura normal)
 const SUSP_HIGH_FROM := 54.0         # px: por encima, "suspensión alta"
@@ -137,6 +138,7 @@ var accel_f := 0.0                   # aceleración longitudinal filtrada (px/s�
 var bump := 0.0                      # golpe de suspensión (para el sonido)
 var _bag_force: Array[float] = []    # fuerza filtrada de cada fuelle (válvula niveladora)
 var _prev_len: Array[float] = []
+var _len_f: Array[float] = []       # altura de cada fuelle filtrada (lo que "ve" la válvula niveladora)
 var _prev_v := 0.0
 var _was_running := false
 var _flare := 0.0
@@ -857,16 +859,34 @@ func _resist(w: RigidBody2D, t: float, delta: float) -> void:
 func _update_suspension(delta: float) -> void:
 	if air_min() > 3.0:
 		susp_len = move_toward(susp_len, susp_target, SUSP_RATE * delta)
-	var k_blend := clampf(delta / LEVEL_TAU, 0.0, 1.0)
 	bump = maxf(0.0, bump - delta * 6.0)
+	if _len_f.size() != springs.size():
+		_len_f.resize(springs.size())
+		for i in springs.size():
+			_len_f[i] = susp_len
 	for i in springs.size():
 		var s := springs[i]
 		var length := chassis.to_global(spring_anchors[i]).distance_to(wheels[i].global_position)
-		var f := maxf(0.0, s.stiffness * (s.rest_length - length))
-		var target_f := f
-		if air_min() < 3.0:
-			target_f = minf(f, _bag_force[i])       # sin aire no puede inflar los fuelles
-		_bag_force[i] = clampf(lerpf(_bag_force[i], target_f, k_blend), 300.0, 20000.0)
+		# Válvula niveladora: corrige la ALTURA media (filtrada ~1 s, con zona muerta), no la fuerza
+		# instantánea. Antes seguía a la fuerza y, en baches a velocidad, el fuelle se "inflaba" solo
+		# hasta el tope: la suspensión se hundía de golpe y los ejes marcaban 48 t.
+		_len_f[i] = lerpf(_len_f[i], length, clampf(delta / 1.0, 0.0, 1.0))
+		var err := (susp_len - _len_f[i]) / SUSP_STATIC          # > 0: más hundido de lo pedido
+		# Tope de goma: si el fuelle se comprime casi del todo, el tope empuja (el chasis no toca el suelo)
+		if length < BUMP_STOP:
+			var dir := (wheels[i].global_position - chassis.to_global(spring_anchors[i])).normalized()
+			var fb := (BUMP_STOP - length) * _bag_force[i] * 0.9
+			chassis.apply_force(-dir * fb, chassis.to_global(spring_anchors[i]) - chassis.global_position)
+			wheels[i].apply_central_force(dir * fb)
+		# Con el fuelle hundido contra el tope o la rueda en el aire no se corrige (la válvula no "ve" la carga)
+		# (tampoco se desinfla con la rueda colgando: al pasar un montículo o un bache la rueda queda en el
+		# aire unos segundos y, al volver a apoyar, el fuelle desinflado dejaba el chasis tirado en la cresta)
+		var settled := length > BUMP_STOP + 4.0 and wheels[i].get_contact_count() > 0
+		if absf(err) > 0.04 and (settled or (err < 0.0 and air_min() < 3.0)):
+			var corr := clampf(err, -0.4, 0.4) * delta / LEVEL_TAU
+			if air_min() < 3.0:
+				corr = minf(corr, 0.0)                 # sin aire no puede inflar los fuelles
+			_bag_force[i] = clampf(_bag_force[i] * (1.0 + corr), 300.0, 20000.0)
 		var k := _bag_force[i] / SUSP_STATIC
 		var m := _bag_force[i] / G
 		s.stiffness = k

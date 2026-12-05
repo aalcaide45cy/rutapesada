@@ -60,7 +60,7 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 	var limit := 0.0
 	if c[3] or rng.randf() < 0.2:
 		# Plazo: tiempo "razonable" para la longitud del mapa (a ~35 km/h de media) + margen
-		limit = snappedf(float(m.length) / (35.0 * TruckSystems.PX_PER_KMH) * 1.6 + 90.0, 10.0)
+		limit = snappedf(float(m.length) / (35.0 * TruckSystems.PX_PER_KMH) * 1.6 + 150.0, 10.0)   # +1 min para repostar y descansar
 		reward *= 1.15
 	return {
 		"uid": "%s-%d-%d" % [m.id, seed_n, rng.randi() % 100000],

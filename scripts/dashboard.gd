@@ -23,9 +23,11 @@ var env: WorldEnv
 var hitched := true
 var trailer_load := 0.0
 var blink := 0.0
+var speed_limit := 0                  # límite del tramo (marca roja en el velocímetro)
 
 # Agujas con inercia (como las de verdad) y autotest al dar contacto
-var _n := {"rpm": 0.0, "kmh": 0.0, "air0": 0.0, "air1": 0.0, "fuel": 0.0, "temp": 0.0, "adblue": 0.0}
+var _n := {"rpm": 0.0, "kmh": 0.0, "air0": 0.0, "air1": 0.0, "fuel": 0.0, "temp": 0.0, "adblue": 0.0,
+	"boost": 0.0, "oilp": 0.0, "oilc": 40.0, "volts": 0.0, "brk": 0.0, "gbox": 40.0, "lph": 0.0, "susp": 0.0}
 var _was_contact := false
 var _selftest := 0.0
 var _susp_popup := 0.0
@@ -34,8 +36,7 @@ var _gear_flash := 0.0
 var _last_gear := ""
 
 func _ready() -> void:
-	size = Vector2(W, H)
-	custom_minimum_size = size
+	custom_minimum_size = Vector2(W, H)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 func _process(delta: float) -> void:
@@ -63,6 +64,14 @@ func _process(delta: float) -> void:
 		"fuel": sys.fuel / sys.fuel_max if powered else 0.0,
 		"temp": sys.coolant if powered else 40.0,
 		"adblue": sys.adblue / TruckSystems.ADBLUE_MAX if powered else 0.0,
+		"boost": truck.boost * 2.4 if truck.engine_running else 0.0,
+		"oilp": sys.oil_bar if powered else 0.0,
+		"oilc": maxf(40.0, sys.oil_c) if powered else 40.0,
+		"volts": sys.volts if powered else 16.0,
+		"brk": truck.brake_temp if powered else 0.0,
+		"gbox": maxf(40.0, sys.gearbox_c) if powered else 40.0,
+		"lph": sys.fuel_rate * 3600.0 if powered else 0.0,
+		"susp": _susp_bar() if powered else 0.0,
 	}
 	if _selftest > 0.0:
 		# Barrido: sube al máximo y vuelve
@@ -72,8 +81,10 @@ func _process(delta: float) -> void:
 		targets["fuel"] = maxf(targets["fuel"], k)
 		targets["temp"] = maxf(targets["temp"], 40.0 + k * 80.0)
 		targets["adblue"] = maxf(targets["adblue"], k)
+		for key2 in [["boost", 2.5], ["oilp", 6.0], ["oilc", 150.0], ["volts", 32.0], ["brk", 600.0], ["gbox", 150.0], ["lph", 120.0], ["susp", 10.0]]:
+			targets[key2[0]] = maxf(targets[key2[0]], k * key2[1])
 	for key in _n:
-		var speed := 9.0 if key in ["rpm", "kmh"] else 3.0
+		var speed := 9.0 if key in ["rpm", "kmh", "boost"] else 3.0
 		_n[key] = lerpf(_n[key], targets[key], clampf(delta * speed, 0.0, 1.0))
 	queue_redraw()
 
@@ -187,6 +198,10 @@ func _draw() -> void:
 	_housing()
 	var powered := sys.contact or truck.engine_running
 	var test := _selftest > 0.0
+	var ox := floorf((size.x - W) * 0.5)
+	_wings(ox, powered)
+	draw_set_transform(Vector2(ox, 0))
+	_strip()
 	_telltales(powered, test)
 	_air_gauge(Vector2(96, 134), 54.0)
 	_tacho(Vector2(268, 130), 82.0)
@@ -200,8 +215,66 @@ func _draw() -> void:
 	_adblue_bar(Rect2(fc + Vector2(-30, 10), Vector2(60, 6)), _n["adblue"])
 	var tc := Vector2(806, 198)
 	_small_gauge(tc, 50.0, _n["temp"], 40.0, 120.0, "40", "120", [[105.0, 120.0, RED]], "coolant", TICK if powered else OFF)
+	draw_set_transform(Vector2.ZERO)
 	if not powered:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.12))
+
+## Presión de las balonas (bar) a partir de la carga del eje trasero.
+func _susp_bar() -> float:
+	var ax: Array = truck.axle_loads()
+	return clampf(1.0 + float(ax[0]) * 0.6, 0.0, 10.0)
+
+## Alas del cuadro: relojes pequeños a izquierda (motor) y derecha (chasis), si caben.
+func _wings(ox: float, powered: bool) -> void:
+	var ww := ox - 20.0
+	if ww < 110.0:
+		return
+	var col := TICK if powered else OFF
+	var left := [
+		["TURBO", "bar", "boost", 0.0, 2.5, ["0", "2.5"], [[2.2, 2.5, RED]]],
+		["ACEITE", "bar", "oilp", 0.0, 6.0, ["0", "6"], [[0.0, 0.9, RED]]],
+		["ACEITE", "°C", "oilc", 40.0, 150.0, ["40", "150"], [[125.0, 150.0, RED]]],
+		["BATERÍA", "V", "volts", 16.0, 32.0, ["16", "32"], [[16.0, 24.0, RED]]],
+	]
+	var right := [
+		["FRENOS", "°C", "brk", 0.0, 600.0, ["0", "600"], [[300.0, 450.0, AMB], [450.0, 600.0, RED]]],
+		["CAJA", "°C", "gbox", 40.0, 150.0, ["40", "150"], [[120.0, 150.0, RED]]],
+		["CONSUMO", "L/h", "lph", 0.0, 120.0, ["0", "120"], []],
+		["BALONAS", "bar", "susp", 0.0, 10.0, ["0", "10"], [[8.5, 10.0, RED]]],
+	]
+	_wing(Rect2(Vector2(14, 44), Vector2(ww, H - 54)), left, col)
+	_wing(Rect2(Vector2(size.x - 14 - ww, 44), Vector2(ww, H - 54)), right, col)
+
+func _wing(r: Rect2, gauges: Array, col: Color) -> void:
+	_face_rect(r)
+	var cols := 2 if r.size.x < 330.0 else 4
+	var rows := 2 if cols == 2 else 1
+	var cw := r.size.x / cols
+	var rh := r.size.y / rows
+	var R := clampf(minf(cw * 0.5 - 12.0, rh * 0.5 - 8.0), 18.0, 44.0)
+	for i in gauges.size():
+		var g: Array = gauges[i]
+		var c := r.position + Vector2(cw * (i % cols + 0.5), rh * (i / cols + 0.5) - 2.0)
+		_mini_gauge(c, R, _n[g[2]], g[3], g[4], g[5], g[6], g[0], g[1], col)
+
+## Reloj pequeño redondo (270°): escala, zonas, título, unidad y aguja.
+func _mini_gauge(c: Vector2, R: float, value: float, vmin: float, vmax: float, labels: Array, zones: Array,
+		title: String, unit: String, col: Color) -> void:
+	draw_circle(c, R + 3.0, Color(0.22, 0.23, 0.26))
+	draw_circle(c, R + 1.5, Color(0.01, 0.01, 0.012))
+	draw_circle(c, R, FACE)
+	for z in zones:
+		draw_arc(c, R - 2.5, _ang(z[0], vmin, vmax), _ang(z[1], vmin, vmax), 16, z[2], 3.0, true)
+	for k in 9:
+		var d := Vector2.from_angle(deg_to_rad(135.0 + 270.0 * k / 8.0))
+		var big := k % 2 == 0
+		draw_line(c + d * (R - (7.0 if big else 4.0)), c + d * (R - 1.0), Color(col, 1.0 if big else 0.6), 1.6 if big else 1.0, true)
+	var fs := clampf(R * 0.3, 8.0, 12.0)
+	_text(c + Vector2.from_angle(deg_to_rad(125.0)) * (R * 0.64), labels[0], fs, col, HudTheme.FONT)
+	_text(c + Vector2.from_angle(deg_to_rad(55.0)) * (R * 0.64), labels[1], fs, col, HudTheme.FONT)
+	_text(c + Vector2(0, -R * 0.36), unit, fs, HudTheme.INK_DIM, HudTheme.FONT)
+	_text(c + Vector2(0, R + 9.0), title, fs + 0.5, HudTheme.INK_DIM if col != OFF else OFF, HudTheme.FONT_SEMI)
+	_needle(c, R, _ang(value, vmin, vmax), NEEDLE, 3.0, 5.0, 4.0)
 
 func _housing() -> void:
 	var sb := StyleBoxFlat.new()
@@ -216,7 +289,9 @@ func _housing() -> void:
 	sb.anti_aliasing = true
 	draw_style_box(sb, Rect2(Vector2.ZERO, size))
 	# Brillo del borde superior (visera)
-	draw_line(Vector2(30, 2.5), Vector2(W - 30, 2.5), Color(1, 1, 1, 0.08), 1.5, true)
+	draw_line(Vector2(30, 2.5), Vector2(size.x - 30, 2.5), Color(1, 1, 1, 0.08), 1.5, true)
+
+func _strip() -> void:
 	# Franja de testigos
 	var strip := StyleBoxFlat.new()
 	strip.bg_color = Color(0.012, 0.012, 0.015)
@@ -317,6 +392,10 @@ func _speedo(c: Vector2, R: float) -> void:
 	var a90 := _ang(sys.limiter_kmh, 0, 125)
 	var d90 := Vector2.from_angle(a90)
 	draw_line(c + d90 * (R - 2), c + d90 * (R - 9), AMB if sys.limiter_on else Color(TICK, 0.3), 3.0, true)
+	if speed_limit > 0:
+		var dl := Vector2.from_angle(_ang(float(speed_limit), 0, 125))
+		var nl := Vector2(-dl.y, dl.x)
+		draw_colored_polygon(PackedVector2Array([c + dl * (R + 1), c + dl * (R - 10) + nl * 4.5, c + dl * (R - 10) - nl * 4.5]), RED)
 	if sys.cruise_on:
 		var ac := _ang(sys.cruise_kmh, 0, 125)
 		var d := Vector2.from_angle(ac)
