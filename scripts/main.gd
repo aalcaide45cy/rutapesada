@@ -141,6 +141,8 @@ func _ready() -> void:
 		add_child(load("res://tests/flow_test.gd").new())
 	if "--audio-demo" in args:
 		add_child(load("res://tests/audio_demo.gd").new())
+	if "--restart-test" in args:
+		add_child(load("res://tests/restart_test.gd").new())
 	if "--phys" in args:
 		add_child(load("res://tests/physics_test.gd").new())
 	if "--menu" in args:
@@ -607,7 +609,7 @@ func _physics_process(delta: float) -> void:
 		audio.rain = env.rain
 		audio.volume = 1.0
 		var recorded := Settings.engine_recorded and engine_samples != null
-		audio.engine_gain = 0.22 if recorded else 1.0      # el volumen lo pone el bus "Motor"
+		audio.engine_gain = 0.0 if recorded else 1.0       # una sola fuente de motor (nunca las dos mezcladas)
 		if engine_samples:
 			engine_samples.rpm = truck.rpm
 			engine_samples.load_signal = truck.load_signal

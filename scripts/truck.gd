@@ -708,7 +708,12 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 		hill_hold = 2.0 if (gear != 1 and absf(v) < 15.0) else 0.0
 	elif hill_hold > 0.0:
 		hill_hold -= delta
-		if (drive_t > 0.25 and clutch > 0.35) or gear == 1:
+		# Se suelta en cuanto el motor tira lo bastante para no irse hacia atrás (como el
+		# asistente de arranque en pendiente real). Antes esperaba a que el embrague patinara
+		# más de un 35 %, pero con la rueda retenida no podía: se quedaba frenado 2 s.
+		var pull := drive_t * engine_t * absf(r) / WHEEL_R
+		var slope_f := train_mass * G * maxf(0.0, -sin(chassis.rotation) * signf(r))
+		if (drive_t > 0.12 and pull > slope_f * 1.1) or gear == 1 or throttle_pedal <= 0.0 and hill_hold < 1.0:
 			hill_hold = 0.0
 	var hold := 0.8 if (hill_hold > 0.0 and not brake) else 0.0
 	var brake_t := 0.0
