@@ -97,6 +97,7 @@ var brake_wheels := 4                # ruedas con freno del conjunto (tractora +
 var brake_wheel_t := 0.0             # par de freno por rueda a plena presión (lo calcula drive())
 var brake_press := 0.0               # presión real en los cilindros de freno (0..1), también para el remolque
 var abs_active := false
+var wiper_pos := 0.0                 # 0..1, posición de la escobilla (la pone main.gd)
 var wheels: Array[RigidBody2D] = []
 var springs: Array[DampedSpringJoint2D] = []
 var spring_anchors: Array[Vector2] = []
@@ -532,7 +533,7 @@ func _update_air(brake: bool, delta: float) -> void:
 		if brake and not braking:
 			use += 0.35                   # cada pisada gasta aire
 		if brake:
-			use += 0.04 * delta
+			use += 0.003 * delta          # pedal pisado: solo pequeñas fugas (el aire se gasta al pisar)
 		air[i] = clampf(air[i] + rate * (1.0 if i == 0 else 0.93) - use, 0.0, AIR_MAX)
 	spring_brake = handbrake or air_min() < AIR_SPRING
 

@@ -50,6 +50,7 @@ var hud_help: Label
 var msg_panel: PanelContainer
 var dash: Dashboard
 var legend_panel: PanelContainer
+var legend_tab: Button
 var legend_label: RichTextLabel
 var legend_label2: RichTextLabel
 var audio: EngineAudio
@@ -216,9 +217,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action("toggle_range"):
 		show_msg(truck.toggle_range())
 	elif event.is_action("legend"):
-		Settings.show_legend = not Settings.show_legend
-		Settings.save()
-		_refresh_legend()
+		_toggle_legend()
 	elif event.is_action("menu"):
 		_open_pause()
 
@@ -616,6 +615,8 @@ func _physics_process(delta: float) -> void:
 			engine_samples.volume = 1.0 if recorded else 0.0
 		audio.warning = (sys.contact or truck.engine_running) and (truck.air_min() < Truck.AIR_WARN or sys.oil_bar < 0.9 and truck.engine_running)
 	lights.update(sys, truck, is_instance_valid(hitch_joint), env.is_dark(), sim_time)
+	if wfx:
+		truck.wiper_pos = wfx.wiper_pos()
 	if truck.engine_running and truck.air_min() < Truck.AIR_SPRING and absf(throttle) > 0.0 and int(sim_time * 2.0) % 6 == 0:
 		show_msg("Cargando calderines… el freno de muelle se suelta a %.1f bar" % Truck.AIR_SPRING)
 	# Atascado en una rampa con el embrague patinando: avisar de la reductora
@@ -792,8 +793,17 @@ func _build_hud() -> void:
 	legend_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	legend_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	legend_panel.offset_right = -14
-	legend_panel.offset_top = 14
+	legend_panel.offset_top = 52
 	root.add_child(legend_panel)
+	# Pestaña para plegar / desplegar la leyenda (también con F1); se recuerda entre partidas
+	legend_tab = UiKit.button("", _toggle_legend, 14)
+	legend_tab.focus_mode = Control.FOCUS_NONE
+	legend_tab.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	legend_tab.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	legend_tab.offset_right = -14
+	legend_tab.offset_top = 14
+	legend_tab.offset_bottom = 46
+	root.add_child(legend_tab)
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 18)
 	legend_panel.add_child(cols)
@@ -829,6 +839,8 @@ func _refresh_legend() -> void:
 	if not legend_label:
 		return
 	legend_panel.visible = Settings.show_legend
+	if legend_tab:
+		legend_tab.text = ("▾ Ocultar teclas (%s)" if Settings.show_legend else "▸ Mostrar teclas (%s)") % Settings.keys_text("legend")
 	var cols_txt := ["", ""]
 	for gi in Settings.GROUPS.size():
 		var g = Settings.GROUPS[gi]
@@ -844,6 +856,11 @@ func _refresh_legend() -> void:
 	legend_label2.text = cols_txt[1].strip_edges(false, true)
 	if hud_help:
 		hud_help.text = "%s teclas  ·  %s opciones" % [Settings.keys_text("legend"), Settings.keys_text("menu")]
+
+func _toggle_legend() -> void:
+	Settings.show_legend = not Settings.show_legend
+	Settings.save()
+	_refresh_legend()
 
 # ---------------------------------------------------------------- autopilot (demo / tests)
 func _autopilot(delta: float) -> Array:

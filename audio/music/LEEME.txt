@@ -1,0 +1,9 @@
+Música de fondo de Ruta Pesada
+================================
+Pon aquí los temas en .ogg o .mp3. El nombre decide dónde suenan:
+
+  menu_*.ogg / menu_*.mp3    → pantalla de título, menús y base
+  drive_*.ogg / drive_*.mp3  → conduciendo (al azar, con pausas de silencio entre temas)
+
+Ejemplo: menu_1.mp3, drive_1.mp3, drive_2.mp3
+Se ajusta en Opciones → Sonido → Música. Conduciendo, F2 salta al siguiente tema.

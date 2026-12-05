@@ -151,6 +151,21 @@ static func skin_truck_spec(truck: Truck, spec: Dictionary) -> Dictionary:
 	helper.set_meta("truck", truck)
 	helper.set_meta("wheels", visual)
 	truck.add_child(helper)
+	# Limpiaparabrisas dibujado en el canto del parabrisas (se mueve a la vez que los de la pantalla)
+	var ws_geo := _windshield_edge(spec)
+	if not ws_geo.is_empty():
+		var wl := Line2D.new()
+		wl.width = 2.2
+		wl.default_color = Color(0.05, 0.05, 0.06, 0.95)
+		wl.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		wl.end_cap_mode = Line2D.LINE_CAP_ROUND
+		wl.z_index = Z_CAB + 1
+		wl.z_as_relative = false
+		var base: Vector2 = to_local.call(ws_geo.base)
+		var top: Vector2 = to_local.call(ws_geo.top)
+		wl.points = PackedVector2Array([base, base])
+		c.add_child(wl)
+		helper.set_meta("wiper", [wl, base, top])
 	var head: Vector2 = to_local.call(Vector2(a.head[0] - 6, a.head[1]))
 	var roof: Vector2 = to_local.call(Vector2(a.roof[0], a.roof[1] + 6))
 	return {
@@ -161,6 +176,43 @@ static func skin_truck_spec(truck: Truck, spec: Dictionary) -> Dictionary:
 		"reverse": tail + Vector2(0, -6),
 		"beacon": roof + Vector2(-a.r * k, -2),
 	}
+
+## Canto delantero del parabrisas en la textura (px de la textura): busca el perfil delantero de la
+## cabina entre el techo y los faros. En los de morro largo, el parabrisas empieza donde acaba el capó
+## (el perfil da un salto hacia atrás); en los de cabina avanzada, a media altura de la cabina.
+static var _ws_cache := {}
+static func _windshield_edge(spec: Dictionary) -> Dictionary:
+	if _ws_cache.has(spec.id):
+		return _ws_cache[spec.id]
+	var img: Image = TruckDB.texture(spec).get_image()
+	if img == null:
+		return {}
+	if img.is_compressed():
+		img.decompress()
+	var a: Dictionary = spec.art
+	var y0 := int(a.roof[1]) + 4
+	var y1 := int(a.head[1])
+	if y1 - y0 < 20:
+		return {}
+	var xr := {}
+	for y in range(y0, y1 + 1):
+		var x := img.get_width() - 1
+		while x > 0 and img.get_pixel(x, y).a < 0.5:
+			x -= 1
+		xr[y] = x
+	var w := float(img.get_width())
+	var base_y := -1
+	# Desde los faros hacia arriba: el primer salto grande hacia atrás es lo alto del capó
+	for y in range(y1 - 2, y0 + 8, -1):
+		if float(xr[y + 2]) - float(xr[y - 2]) > w * 0.05:
+			base_y = y - 3
+			break
+	if base_y < 0:
+		base_y = int(lerpf(y0, y1, 0.6))
+	var top_y := int(lerpf(y0, base_y, 0.25))
+	var r := {"base": Vector2(xr[base_y] - 3, base_y), "top": Vector2(xr[top_y] - 3, top_y)}
+	_ws_cache[spec.id] = r
+	return r
 
 # ---------------------------------------------------------------- remolque
 static func skin_trailer(trailer: Trailer) -> void:
@@ -223,6 +275,14 @@ func _process(delta: float) -> void:
 		var t: Truck = get_meta("truck")
 		for bl in t.brake_lights:
 			bl.visible = bl.color.r > 0.9
+		if has_meta("wiper"):
+			var wd: Array = get_meta("wiper")
+			var base: Vector2 = wd[1]
+			var top: Vector2 = wd[2]
+			var p := t.wiper_pos
+			# Parada queda tumbada sobre la base; al barrer sube por el cristal (vista de canto)
+			var tip := base + (top - base) * 0.62 * p + Vector2(-4.0, 0.0) * (1.0 - p)
+			wd[0].points = PackedVector2Array([base, tip])
 		if has_meta("wheels"):
 			for v in get_meta("wheels"):
 				var w: RigidBody2D = t.wheels[v[2]]

@@ -42,13 +42,13 @@ void fragment() {
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	water.resize(GRID.x * GRID.y)
 	_img = Image.create(GRID.x, GRID.y, false, Image.FORMAT_RF)
 	_tex = ImageTexture.create_from_image(_img)
 	_rect = ColorRect.new()
 	_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var mat := ShaderMaterial.new()
 	var sh := Shader.new()
 	sh.code = SHADER
@@ -84,7 +84,7 @@ func _process(delta: float) -> void:
 	var v := absf(truck.speed()) / TruckSystems.PX_PER_KMH if truck else 0.0
 	# Lluvia que golpea la luna (más cuanto más rápido vas)
 	if rain > 0.03:
-		var n := int(rain * (55.0 + v * 1.2) * delta + _rng.randf())
+		var n := int(rain * (140.0 + v * 3.0) * delta + _rng.randf())
 		for i in n:
 			var c := Vector2i(_rng.randi_range(0, GRID.x - 1), _rng.randi_range(0, GRID.y - 1))
 			var amt := _rng.randf_range(0.25, 0.7)
@@ -92,15 +92,18 @@ func _process(delta: float) -> void:
 			if _rng.randf() < 0.5:
 				_add(c + Vector2i(1, 0), amt * 0.5)
 				_add(c + Vector2i(0, 1), amt * 0.5)
+				_add(c + Vector2i(1, 1), amt * 0.35)
 			if drops.size() < 180:
-				drops.append([Vector2((c.x + 0.5) * size.x / GRID.x, (c.y + 0.5) * size.y / GRID.y), _rng.randf_range(1.5, 4.0), 1.0])
+				drops.append([Vector2((c.x + 0.5) * size.x / GRID.x, (c.y + 0.5) * size.y / GRID.y), _rng.randf_range(2.5, 6.0), 1.0])
 	# El agua se escurre hacia abajo (y hacia atrás con la velocidad) y se seca sin lluvia
-	var dry := (0.25 if rain < 0.03 else 0.02) * delta
+	var dry := (0.25 if rain < 0.03 else 0.0) * delta
+	var mist := rain * 0.02 * delta          # película fina de agua que empaña poco a poco
 	var flow := clampf((0.6 + v * 0.02) * delta, 0.0, 0.5)
 	for y in range(GRID.y - 2, -1, -1):
 		for x in GRID.x:
 			var i := y * GRID.x + x
-			var w := water[i]
+			var w := water[i] + mist
+			water[i] = minf(1.0, w)
 			if w <= 0.0:
 				continue
 			if w > 0.45:

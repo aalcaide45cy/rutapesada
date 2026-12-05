@@ -214,7 +214,13 @@ func _open_options() -> void:
 
 func _load_and_go(n: int) -> void:
 	if Game.load_slot(n):
-		get_tree().change_scene_to_file("res://hub.tscn")
+		# Si se guardó a mitad de un encargo, se retoma (desde el pórtico de carga)
+		var pj := Game.pending_job()
+		if not pj.is_empty():
+			Game.start_job(pj)
+			get_tree().change_scene_to_file("res://main.tscn")
+		else:
+			get_tree().change_scene_to_file("res://hub.tscn")
 
 # ---------------------------------------------------------------- ranuras
 func _show_slots(mode: String) -> void:
