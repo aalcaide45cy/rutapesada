@@ -632,7 +632,7 @@ func _physics_process(delta: float) -> void:
 	if truck.engine_running and truck.air_min() < Truck.AIR_SPRING and absf(throttle) > 0.0 and int(sim_time * 2.0) % 6 == 0:
 		show_msg("Cargando calderines… el freno de muelle se suelta a %.1f bar" % Truck.AIR_SPRING)
 	# Atascado en una rampa con el embrague patinando: avisar de la reductora
-	if truck.clutch < 1.0 and truck.throttle_pedal > 0.8 and truck.speed() < 12.0 and truck.gear == 2 and not truck.low_range:
+	if truck.throttle_pedal > 0.8 and truck.speed() < 12.0 and truck.gear == 2 and not truck.low_range and truck.engine_running:
 		stuck_time += delta
 		if stuck_time > 2.5:
 			stuck_time = -4.0
@@ -688,8 +688,9 @@ func _process(delta: float) -> void:
 	var target := truck.chassis.global_position + Vector2(truck.chassis.linear_velocity.x * 0.35, -40.0 + 95.0 / cam.zoom.y)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--cam="):         # pruebas: mirar otro punto de la ruta (capturas)
-			var cx := float(a.substr(6))
-			target = Vector2(cx, height_at(cx) - 140.0)
+			var cp := a.substr(6).split(",")
+			var cx := float(cp[0])
+			target = Vector2(cx, height_at(cx) - (float(cp[1]) if cp.size() > 1 else 140.0))
 	cam.global_position = target
 	var dist := (truck.chassis.global_position.x - start_x) / PX_PER_M
 	var on := is_instance_valid(hitch_joint)
@@ -1049,7 +1050,11 @@ func _autopilot(delta: float) -> Array:
 			else:
 				var v := truck.speed()
 				# Como haría un conductor: 4x4 en barro, nieve o arena; bloqueo en el barro a poca velocidad
-				truck.awd = truck.awd_capable and surface in ["barro", "nieve", "arena"]
+				var at_mound := false
+				for mx1 in obstacles.mounds:
+					if truck.chassis.global_position.x > mx1 - 1100.0 and trailer.frame.global_position.x < mx1 + 400.0:
+						at_mound = true
+				truck.awd = truck.awd_capable and (surface in ["barro", "nieve", "arena"] or at_mound)
 				# …y el bloqueo en barro, o en cualquier firme suelto en cuanto una rueda patina
 				var slipping := false
 				for w in truck.wheels:
@@ -1057,7 +1062,11 @@ func _autopilot(delta: float) -> Array:
 						slipping = true
 				truck.diff_lock = absf(v) < 28.0 * TruckSystems.PX_PER_KMH and (surface == "barro" or (slipping and surface != "asfalto"))
 				# Reductora: se quita en cuanto el terreno vuelve a ser llano (si no, va a paso de hombre)
-				if truck.low_range and absf(v) < 55.0 and absf(rad_to_deg(truck.chassis.rotation)) < 2.0 and truck.gear >= 4:
+				var near_mound := false
+				for mx0 in obstacles.mounds:
+					if truck.chassis.global_position.x > mx0 - 1100.0 and trailer.frame.global_position.x < mx0 + 400.0:
+						near_mound = true
+				if truck.low_range and not near_mound and absf(v) < 55.0 and absf(rad_to_deg(truck.chassis.rotation)) < 2.0 and truck.gear >= 4:
 					truck.toggle_range()
 				if not "--nosusp" in OS.get_cmdline_user_args():
 					truck.susp_target = obstacles.suggested_susp(truck.chassis.global_position.x + 160.0, trailer.frame.global_position.x - 140.0)
@@ -1090,7 +1099,10 @@ func _autopilot(delta: float) -> Array:
 				# Montículo: como un conductor, llegar despacio y en marcha corta (con par), no lanzado en 8ª
 				for mx in obstacles.mounds:
 					if tx > mx - 1100.0 and trailer.frame.global_position.x < mx + 300.0:
-						vmax = minf(vmax, 70.0)
+						vmax = minf(vmax, 50.0)
+						# …y con la reductora puesta (se mete casi parado, antes de la subida)
+						if not truck.low_range and absf(v) < 58.0 and tx < mx - 300.0:
+							truck.toggle_range()
 				var sl := truck.susp_speed_limit()
 				if sl > 0.0:
 					vmax = minf(vmax, sl * TruckSystems.PX_PER_KMH - 10.0)

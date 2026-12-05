@@ -139,6 +139,7 @@ var bump := 0.0                      # golpe de suspensión (para el sonido)
 var _bag_force: Array[float] = []    # fuerza filtrada de cada fuelle (válvula niveladora)
 var _prev_len: Array[float] = []
 var _len_f: Array[float] = []       # altura de cada fuelle filtrada (lo que "ve" la válvula niveladora)
+var _tgt_f := SUSP_DEFAULT           # altura pedida, filtrada igual
 var _prev_v := 0.0
 var _was_running := false
 var _flare := 0.0
@@ -200,7 +201,7 @@ func build(pos: Vector2) -> void:
 	chassis.can_sleep = false
 	chassis.position = pos
 	chassis.collision_layer = Util.L_VEHICLE
-	chassis.collision_mask = Util.L_TERRAIN | Util.L_CRATE
+	chassis.collision_mask = Util.L_TERRAIN | Util.L_CRATE | Util.L_BELLY
 	chassis.center_of_mass_mode = RigidBody2D.CENTER_OF_MASS_MODE_CUSTOM
 	var mid: float = (wheel_x[0] + wheel_x[1]) * 0.5
 	var wb: float = wheel_x[1] - wheel_x[0]
@@ -864,6 +865,8 @@ func _update_suspension(delta: float) -> void:
 		_len_f.resize(springs.size())
 		for i in springs.size():
 			_len_f[i] = susp_len
+		_tgt_f = susp_len
+	_tgt_f = lerpf(_tgt_f, susp_len, clampf(delta / 1.0, 0.0, 1.0))
 	for i in springs.size():
 		var s := springs[i]
 		var length := chassis.to_global(spring_anchors[i]).distance_to(wheels[i].global_position)
@@ -871,7 +874,9 @@ func _update_suspension(delta: float) -> void:
 		# instantánea. Antes seguía a la fuerza y, en baches a velocidad, el fuelle se "inflaba" solo
 		# hasta el tope: la suspensión se hundía de golpe y los ejes marcaban 48 t.
 		_len_f[i] = lerpf(_len_f[i], length, clampf(delta / 1.0, 0.0, 1.0))
-		var err := (susp_len - _len_f[i]) / SUSP_STATIC          # > 0: más hundido de lo pedido
+		# La altura pedida también se filtra igual: al subir o bajar la suspensión cambia la longitud libre
+		# del muelle (la carga no), y comparar con la altura sin filtrar inflaba los fuelles de golpe (ejes a 40 t).
+		var err := (_tgt_f - _len_f[i]) / SUSP_STATIC          # > 0: más hundido de lo pedido
 		# Tope de goma: si el fuelle se comprime casi del todo, el tope empuja (el chasis no toca el suelo)
 		if length < BUMP_STOP:
 			var dir := (wheels[i].global_position - chassis.to_global(spring_anchors[i])).normalized()
@@ -883,9 +888,11 @@ func _update_suspension(delta: float) -> void:
 		# aire unos segundos y, al volver a apoyar, el fuelle desinflado dejaba el chasis tirado en la cresta)
 		# Hundido (err > 0) se infla aunque la rueda bote un instante; para desinflar hace falta la rueda apoyada.
 		var touching := wheels[i].get_contact_count() > 0
-		var can_fix := length > BUMP_STOP + 4.0 and (err > 0.0 or touching or air_min() < 3.0)
+		# Mientras sube o baja la altura (y un momento después) la válvula no corrige: solo cambia la altura
+		var changing := absf(susp_len - _tgt_f) > 0.6
+		var can_fix := not changing and length > BUMP_STOP + 4.0 and (err > 0.0 or touching or air_min() < 3.0)
 		if absf(err) > 0.04 and can_fix:
-			var corr := clampf(err, -0.4, 1.0) * delta / LEVEL_TAU
+			var corr := clampf(err, -0.4, 0.7) * delta / LEVEL_TAU
 			if air_min() < 3.0:
 				corr = minf(corr, 0.0)                 # sin aire no puede inflar los fuelles
 			_bag_force[i] = clampf(_bag_force[i] * (1.0 + corr), 300.0, 20000.0)

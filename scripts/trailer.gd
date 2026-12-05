@@ -30,7 +30,7 @@ func build(pos: Vector2) -> void:
 	frame.can_sleep = false
 	frame.position = pos
 	frame.collision_layer = Util.L_VEHICLE
-	frame.collision_mask = Util.L_TERRAIN | Util.L_CRATE
+	frame.collision_mask = Util.L_TERRAIN | Util.L_CRATE | Util.L_BELLY
 	frame.center_of_mass_mode = RigidBody2D.CENTER_OF_MASS_MODE_CUSTOM
 	frame.center_of_mass = Vector2(-20, 6)
 	add_child(frame)
@@ -79,7 +79,7 @@ func build(pos: Vector2) -> void:
 	bed.can_sleep = false
 	bed.position = pos + BED_HINGE
 	bed.collision_layer = Util.L_VEHICLE
-	bed.collision_mask = Util.L_TERRAIN | Util.L_CRATE
+	bed.collision_mask = Util.L_TERRAIN | Util.L_CRATE | Util.L_BELLY
 	bed.physics_material_override = Util.material(0.35)
 	add_child(bed)
 	var bed_col := Color(0.95, 0.75, 0.15)

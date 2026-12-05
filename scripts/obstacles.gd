@@ -1,15 +1,20 @@
 class_name RoadObstacles
 extends Node2D
 ## Tramos que obligan a usar la suspensión neumática:
-##  - Montículos de tierra/rocas en la pista: con la suspensión normal o baja el chasis roza
-##    (chispas, ruido y daños en los bajos). Hay que subirla (alta: máx. 45 km/h).
+##  - Montículos: joroba suave de tierra (la pisan las ruedas) con un lomo de rocas en el centro que solo
+##    alcanza los bajos. Con la suspensión normal o baja el chasis/remolque roza y se queda enganchado
+##    (chispas, ruido y daños). Hay que subirla (alta: máx. 25 km/h).
 ##  - Puente bajo (gálibo 3,9 m): con la suspensión normal la cabina (4 m) golpea el puente.
 ##    Hay que bajarla (baja: máx. 50 km/h).
 ## Los daños se acumulan en sys.dmg_chassis y se reparan en la gasolinera.
 ## Dibujo con polígonos sencillos; el hilo de arte puede vestirlos (grupos "obstacle" y "bridge").
 
-const MOUND_H := 64.0          # px sobre la calzada (1,6 m): solo pasa con la suspensión alta
-const MOUND_W := 520.0
+const MOUND_H := 34.0          # joroba suave que pisan las ruedas (0,85 m, pendiente máx. ~9°)
+const MOUND_W := 720.0
+const RIDGE_W := 170.0         # lomo central de roca: solo lo tocan los bajos (chasis y remolque),
+var ridge_h := 36.0            # no las ruedas. Con la suspensión normal o baja roza; con la alta pasa.
+var ridges: Array[StaticBody2D] = []
+var _ridge_off := false        # true: suspensión alta, los bajos no tocan el lomo
 const BRIDGE_CLEAR := 158.5    # px libres bajo el tablero (3,96 m): la cabina mide 161 px con la suspensión normal
                                # y 155 con la baja (Truck.SUSP_LOW_MIN = 40): solo pasa bajándola
 const BRIDGE_W := 150.0
@@ -28,6 +33,9 @@ var _was_touching_bridge := false
 
 func build(m: Node, mound_xs: Array, bridge_xs: Array) -> void:
 	main = m
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--ridge="):
+			ridge_h = float(a.substr(8))
 	truck = m.truck
 	trailer = m.trailer
 	sys = m.sys
@@ -90,7 +98,51 @@ func _build_mound(cx: float) -> void:
 		var t := (x - cx) / MOUND_W + 0.5
 		var y := _ground(x) - MOUND_H * pow(sin(PI * t), 1.4) + 6.0
 		Util.add_poly(body, Util.circle_points(rng.randf_range(7, 13), 7, Vector2(x, y)), Color(0.5, 0.48, 0.45).darkened(rng.randf() * 0.3), 1)
-	_sign(cx - 520.0, "SUBE LA\nSUSPENSIÓN", Color(1.0, 0.78, 0.1))
+	_build_ridge(cx)
+	_sign(cx - 620.0, "SUBE LA\nSUSPENSIÓN", Color(1.0, 0.78, 0.1))
+
+## Lomo central del montículo: capa propia (Util.L_BELLY) que solo miran el chasis y el remolque.
+func _build_ridge(cx: float) -> void:
+	var body := StaticBody2D.new()
+	body.add_to_group("ridge")
+	ridges.append(body)
+	body.collision_layer = Util.L_BELLY
+	body.collision_mask = 0
+	body.physics_material_override = Util.material(0.5)
+	add_child(body)
+	var pts := PackedVector2Array()
+	var n := 12
+	for i in n + 1:
+		var t := float(i) / n
+		var x := cx - RIDGE_W * 0.5 + RIDGE_W * t
+		var tm := (x - cx) / MOUND_W + 0.5
+		var h := MOUND_H * pow(sin(PI * tm), 1.4) + ridge_h * pow(sin(PI * t), 0.8)
+		pts.append(Vector2(x, _ground(x) - h))
+	pts.append(Vector2(cx + RIDGE_W * 0.5, _ground(cx) + 10.0))
+	pts.append(Vector2(cx - RIDGE_W * 0.5, _ground(cx) + 10.0))
+	var col := CollisionPolygon2D.new()
+	col.polygon = pts
+	body.add_child(col)
+	# Dibujo: un montón de rocas que sigue el perfil (sin el polígono plano, que parecía un bloque)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(cx) + 7
+	var rock := Color(0.47, 0.44, 0.40)
+	var n_r := 14
+	for k in n_r:
+		var t := (float(k) + 0.5) / n_r
+		var x := cx - RIDGE_W * 0.5 + RIDGE_W * t + rng.randf_range(-6, 6)
+		var tm := (x - cx) / MOUND_W + 0.5
+		var top := MOUND_H * pow(sin(PI * tm), 1.4) + ridge_h * pow(sin(PI * clampf(t, 0.0, 1.0)), 0.8)
+		var r := clampf((top - MOUND_H * 0.5) * 0.6, 10.0, 28.0) * rng.randf_range(0.9, 1.15)
+		var c := Vector2(x, _ground(x) - top + r * 0.95)
+		var blob := PackedVector2Array()
+		var m := 7
+		for j in m:
+			var ang := TAU * j / m + rng.randf_range(-0.2, 0.2)
+			blob.append(c + Vector2(cos(ang), sin(ang) * 0.85) * r * rng.randf_range(0.8, 1.1))
+		var shade := rock.darkened(rng.randf() * 0.3).lerp(Color(0.45, 0.36, 0.26), rng.randf() * 0.3)
+		Util.add_poly(body, blob, shade, 1 + (k % 2))
+		Util.add_poly(body, Util.circle_points(r * 0.3, 5, c + Vector2(-r * 0.3, -r * 0.35)), shade.lightened(0.18), 2 + (k % 2))
 
 func _build_bridge(cx: float) -> void:
 	bridges.append(cx)
@@ -177,7 +229,30 @@ func approach_limit(front_x: float) -> float:
 			return 120.0
 	return 1.0e9
 
+## Lomo: con la suspensión alta los bajos pasan por encima (la geometría de cada camión y remolque
+## varía y así el resultado es el mismo para todos). Solo se vuelve a activar lejos de los montículos.
+func _update_ridges() -> void:
+	if ridges.is_empty():
+		return
+	var high := truck.susp_len >= truck.susp_max - 5.0
+	if high == _ridge_off:
+		return
+	if not high:
+		var x0 := trailer.frame.global_position.x - 500.0
+		var x1 := truck.chassis.global_position.x + 500.0
+		for mx in mounds:
+			if mx > x0 - MOUND_W * 0.5 and mx < x1 + MOUND_W * 0.5:
+				return
+	_ridge_off = high
+	for r in ridges:
+		for b in [truck.chassis, trailer.frame, trailer.bed]:
+			if high:
+				b.add_collision_exception_with(r)
+			else:
+				b.remove_collision_exception_with(r)
+
 func update(delta: float) -> void:
+	_update_ridges()
 	_hit_cool = maxf(0.0, _hit_cool - delta)
 	_msg_cool = maxf(0.0, _msg_cool - delta)
 	var v := absf(truck.speed())
@@ -197,8 +272,10 @@ func update(delta: float) -> void:
 				if not _was_touching_bridge and OS.get_cmdline_user_args().has("--log"):
 					print("PUENTE toca ", body.name, " susp=", truck.susp_len, " v=", v, " x=", body.global_position.x)
 				at = st.get_contact_local_position(i)
-			elif (other as Node).is_in_group("obstacle") or (other is StaticBody2D and body == truck.chassis):
+			elif (other as Node).is_in_group("obstacle") or (other as Node).is_in_group("ridge") or (other is StaticBody2D and body == truck.chassis):
 				# Bajos rozando (montículo, o el chasis contra el terreno)
+				if "--roces" in OS.get_cmdline_user_args() and Engine.get_physics_frames() % 30 == 0:
+					print("ROCE ", "chasis" if body == truck.chassis else ("bastidor" if body == trailer.frame else "caja"), " con ", (other as Node).name, " en ", st.get_contact_local_position(i))
 				var k := clampf(v / 120.0, 0.0, 1.0)
 				if k > best:
 					best = k

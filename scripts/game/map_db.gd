@@ -494,7 +494,7 @@ static func surface_at(m: Dictionary, x: float) -> String:
 	# Los montículos son de tierra y piedras compactadas (también en el barro, la nieve o la arena)
 	if layout.get("id", "") == m.id:
 		for mx in layout.mounds:
-			if absf(x - float(mx)) < 320.0:
+			if absf(x - float(mx)) < 420.0:
 				return "tierra"
 	if m.has("surface_b") and WorldArt.desert_k(x) > 0.5:
 		return m.surface_b
