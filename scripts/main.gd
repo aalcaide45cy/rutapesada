@@ -120,7 +120,11 @@ func _ready() -> void:
 	truck.auto_gearbox = Settings.default_auto
 	_build_hud()
 	sys.blink_tick.connect(audio.click)
-	show_msg("Pulsa %s para dar contacto y otra vez para arrancar. Luego %s para meter D" % [Settings.keys_text("ignition"), Settings.keys_text("shift_up")])
+	var km := MapDB.route_km(map)
+	if job.is_empty():
+		show_msg("%s · %.1f km hasta DESCARGA. Sigue las indicaciones de AHORA" % [map.get("name", ""), km])
+	else:
+		show_msg("%s, %s t · %.1f km hasta DESCARGA. Sigue AHORA" % [job.cargo, str(job.weight_t), km])
 	if "--luces" in args:
 		sys.lights_mode = 2
 		sys.high_beam = true
@@ -680,6 +684,10 @@ func _process(delta: float) -> void:
 					get_viewport().get_texture().get_image().save_png("/tmp/claude-0/shot_%s.png" % t)
 	# Cámara algo por debajo del camión: así el camión queda en la parte libre de la pantalla, sobre el cuadro
 	var target := truck.chassis.global_position + Vector2(truck.chassis.linear_velocity.x * 0.35, -40.0 + 95.0 / cam.zoom.y)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--cam="):         # pruebas: mirar otro punto de la ruta (capturas)
+			var cx := float(a.substr(6))
+			target = Vector2(cx, height_at(cx) - 140.0)
 	cam.global_position = target
 	var dist := (truck.chassis.global_position.x - start_x) / PX_PER_M
 	var on := is_instance_valid(hitch_joint)
@@ -701,9 +709,12 @@ func _process(delta: float) -> void:
 		var free_w := w
 		if legend_panel.visible:
 			free_w = w - legend_panel.size.x - 28.0
+		var h := get_viewport().get_visible_rect().size.y
 		for p in [guide_panel, msg_panel]:
+			p.reset_size()                 # que el recuadro se ajuste al texto (crece y encoge)
 			var cx := minf(w * 0.5, free_w * 0.5)
 			p.position.x = maxf(8.0, cx - p.size.x * 0.5)
+			p.position.y = h - (Dashboard.H + (14.0 if p == guide_panel else 66.0)) - p.size.y
 	hud_vals["load"].text = "%d cajas" % n
 	hud_vals["deliv"].text = str(delivered)
 	hud_vals["lost"].text = str(lost)
@@ -797,6 +808,8 @@ func _guide_text() -> String:
 		var db: float = bx - x
 		if db > -200.0 and db < 2600.0:
 			tip = "  ·  [color=#ffd24a]puente bajo a %s: baja la suspensión (mantén %s)[/color]" % [_metres_text(maxf(0.0, db)), _k("susp_down")] if truck.susp_len > truck.susp_min + 1.0 else "  ·  puente bajo: suspensión baja OK, sigue despacio"
+	if tip == "" and truck.low_range and truck.gear >= 6 and absf(rad_to_deg(truck.chassis.rotation)) < 3.0:
+		tip = "  ·  reductora puesta: en llano, para y quítala (%s) para ir más rápido" % _k("toggle_range")
 	if tip == "" and sys.fuel < sys.fuel_max * 0.15:
 		tip = "  ·  [color=#ff6b5a]gasóleo en reserva[/color]"
 	return head + "lleva la carga a DESCARGA →  faltan %s%s" % [_metres_text(PAD_ZONE.x - bed_x), tip]
@@ -1009,7 +1022,10 @@ func _autopilot(delta: float) -> Array:
 				for w in truck.wheels:
 					if absf(w.angular_velocity) * Truck.WHEEL_R > absf(v) * 1.3 + 40.0:
 						slipping = true
-				truck.diff_lock = absf(v) < 300.0 and (surface == "barro" or (slipping and surface != "asfalto"))
+				truck.diff_lock = absf(v) < 28.0 * TruckSystems.PX_PER_KMH and (surface == "barro" or (slipping and surface != "asfalto"))
+				# Reductora: se quita en cuanto el terreno vuelve a ser llano (si no, va a paso de hombre)
+				if truck.low_range and absf(v) < 55.0 and absf(rad_to_deg(truck.chassis.rotation)) < 2.0 and truck.gear >= 4:
+					truck.toggle_range()
 				if not "--nosusp" in OS.get_cmdline_user_args():
 					truck.susp_target = obstacles.suggested_susp(truck.chassis.global_position.x + 160.0, trailer.frame.global_position.x - 140.0)
 				var vmax := 480.0 if hinge_x < PAD_ZONE.x - 2600.0 else 200.0

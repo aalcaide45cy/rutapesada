@@ -70,8 +70,8 @@ const SUSP_HIGH_FROM := 54.0         # px: por encima, "suspensión alta"
 const SUSP_LOW_FROM := 43.0          # px: por debajo, "suspensión baja"
 ## Bajada máxima: −6 px (≈15 cm, como un ECAS real). Más abajo las ruedas se metían en la carrocería.
 const SUSP_LOW_MIN := 40.0
-const SUSP_HIGH_KMH := 25.0
-const SUSP_LOW_KMH := 30.0
+const SUSP_HIGH_KMH := 45.0
+const SUSP_LOW_KMH := 50.0
 
 var chassis: RigidBody2D
 

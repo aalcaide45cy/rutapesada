@@ -2,9 +2,9 @@ class_name RoadObstacles
 extends Node2D
 ## Tramos que obligan a usar la suspensión neumática:
 ##  - Montículos de tierra/rocas en la pista: con la suspensión normal o baja el chasis roza
-##    (chispas, ruido y daños en los bajos). Hay que subirla (alta: máx. 25 km/h).
+##    (chispas, ruido y daños en los bajos). Hay que subirla (alta: máx. 45 km/h).
 ##  - Puente bajo (gálibo 3,9 m): con la suspensión normal la cabina (4 m) golpea el puente.
-##    Hay que bajarla (baja: máx. 30 km/h).
+##    Hay que bajarla (baja: máx. 50 km/h).
 ## Los daños se acumulan en sys.dmg_chassis y se reparan en la gasolinera.
 ## Dibujo con polígonos sencillos; el hilo de arte puede vestirlos (grupos "obstacle" y "bridge").
 

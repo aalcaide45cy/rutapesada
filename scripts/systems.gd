@@ -269,7 +269,7 @@ func update(delta: float, throttle_in: float, brake_in: bool) -> float:
 		dmg_engine = minf(100.0, dmg_engine + delta * damage_mult * 1.5)
 	if running and oil_bar < 0.8:
 		dmg_engine = minf(100.0, dmg_engine + delta * damage_mult * 2.0)
-	dmg_clutch = minf(100.0, dmg_clutch + truck.clutch_slip * delta * damage_mult * 1.5)
+	dmg_clutch = minf(100.0, dmg_clutch + truck.clutch_slip * delta * damage_mult * 0.6)
 	if truck.brake_temp > 450.0:
 		dmg_brakes = minf(100.0, dmg_brakes + delta * damage_mult * 2.0)
 	if truck.diff_lock and kmh > 35.0:
