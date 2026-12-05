@@ -105,6 +105,18 @@ func save() -> void:
 		f.store_string(JSON.stringify(data, "\t"))
 	changed.emit()
 
+## Guardar desde la pausa en la ranura elegida. Si hay un encargo en curso se guarda también:
+## al cargar, el encargo vuelve a empezar desde el pórtico de carga (con el mismo pedido y plazo).
+func save_to_slot(n: int) -> void:
+	slot = n
+	data.pending_job = current_job.duplicate(true) if not current_job.is_empty() else {}
+	save()
+
+## Encargo que estaba en curso al guardar (vacío si no había).
+func pending_job() -> Dictionary:
+	var j = data.get("pending_job", {})
+	return j if j is Dictionary else {}
+
 func delete_slot(n: int) -> void:
 	if FileAccess.file_exists(slot_path(n)):
 		DirAccess.remove_absolute(slot_path(n))
@@ -259,6 +271,7 @@ func start_job(job: Dictionary) -> void:
 ## delivered, lost, total, seconds, damage (0..100 añadido en el viaje), km, abandoned.
 func finish_job(res: Dictionary) -> Dictionary:
 	var job := current_job
+	data.pending_job = {}
 	var out := res.duplicate()
 	out.job = job
 	if job.is_empty():

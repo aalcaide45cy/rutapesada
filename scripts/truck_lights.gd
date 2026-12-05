@@ -13,10 +13,11 @@ const TRUCK := {
 	"beacon": Vector2(-7, -84),
 }
 const TRAILER := {
-	"rear_red": Vector2(-122, 18),
-	"rear_ind": Vector2(-122, 24),
-	"reverse": Vector2(-122, 29),
-	"markers": [Vector2(-72, 15), Vector2(-13, 15), Vector2(47, 15), Vector2(100, 15)],
+	# Sobre el piloto dibujado en tframe.png (trasera del chasis) y el paragolpes
+	"rear_red": Vector2(-121, 2),
+	"rear_ind": Vector2(-121, -5),
+	"reverse": Vector2(-114, 11),
+	"markers": [Vector2(-72, -3), Vector2(-13, -3), Vector2(47, -3), Vector2(100, -3)],
 }
 const AMBER := Color(1.0, 0.62, 0.1)
 const RED := Color(1.0, 0.12, 0.08)

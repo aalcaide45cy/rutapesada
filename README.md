@@ -30,7 +30,15 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
 - Dinero, experiencia y niveles; penalización por cajas perdidas, retrasos o abandonar; extra por llegar a tiempo.
 - Cada camión tiene sus estadísticas reales de juego (potencia, par, marchas, peso, carga, suspensión,
   depósito, consumo, resistencia, tracción) que cambian cómo se conduce.
-- **Sonido del motor grabado** (capas por vueltas y carga) o sintetizado, a elegir en Opciones → Sonido.
+- **Sonido del motor sintetizado** de diésel de 6 cilindros en línea que sigue las vueltas, la carga y el turbo.
+  Cada sonido va por su bus (Motor, Efectos, Ambiente, Música), así que cada control de volumen actúa solo sobre lo suyo.
+- **Música de fondo** en título, menús y conduciendo (carpeta `audio/music/`, ver `LEEME.txt`); F2 cambia de tema.
+- **Frenada realista**: ABS, la presión sube mientras mantienes el freno (un toque frena suave, mantener llega a ~0,6 g)
+  y el remolque frena con la misma presión que la tractora. El cambio automático sale siempre en 1ª.
+- **Calderines**: el compresor va con el motor; al ralentí cargan muy despacio, acelerando cargan antes.
+- **Lluvia en el parabrisas**: el agua emborrona la vista y los limpias (W) la despejan; también se mueven en la cabina.
+- **Guardar y cargar** desde la pausa (Esc). Si guardas a mitad de encargo, al cargar empieza otra vez desde la carga.
+- La caja basculante solo funciona con el remolque enganchado y el motor en marcha (hidráulica por toma de fuerza).
 - **Opciones** con pestañas: Gráficos (resolución, pantalla completa, sin bordes, VSync, límite de FPS,
   calidad de efectos, zoom), Sonido (general, motor, efectos, ambiente, música), Controles (teclas) y Juego
   (caja al empezar, dificultad).
@@ -89,8 +97,6 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
 |---|---|
 | O | Luces: posición → cruce → apagar |
 | B | Luces largas |
-| , | Intermitente izquierdo |
-| . | Intermitente derecho |
 | X | Luces de emergencia |
 | 7 | Rotativo |
 | Y | Claxon (mantener) |
@@ -112,7 +118,8 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
 |---|---|
 | T | Enderezar camión |
 | R | Reiniciar |
-| F1 | Mostrar / ocultar leyenda |
+| F1 | Mostrar / ocultar leyenda (también la pestaña de arriba a la derecha) |
+| F2 | Música: siguiente tema |
 | Esc | Menú de opciones |
 
 **Para empezar:** el camión está aparcado con el motor apagado. Pulsa **K** (contacto; espera a que se apague el
@@ -136,7 +143,7 @@ testigo PRECAL.), **K** otra vez (arranca), espera a que los calderines pasen de
 - Suspensión neumática autonivelante: con cualquier carga el chasis queda a la altura elegida (la válvula tarda un par
   de segundos) y la rigidez crece con la presión, así el balanceo se siente igual vacío que cargado.
   El remolque lleva su suspensión neumática conectada a la tractora y sube con ella.
-- Límites con la suspensión fuera de su altura de marcha: alta máx. 25 km/h, baja máx. 30 km/h. Si se pasa, la
+- Límites con la suspensión fuera de su altura de marcha: alta máx. 45 km/h, baja máx. 50 km/h. Si se pasa, la
   válvula la devuelve sola a la altura normal (aviso en pantalla y "SUSP ▲/▼ máx N" en el cuadro).
 - Tramos que obligan a usarla: montículo de tierra y rocas (hay que subirla; si no, los bajos rozan con chispas,
   ruido y daños, y el camión puede quedar varado) y puente bajo de gálibo 3,8 m (hay que bajarla; si no, la cabina

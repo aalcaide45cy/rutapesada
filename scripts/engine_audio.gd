@@ -63,8 +63,16 @@ class Biquad:
 		z2 = b2 * x - a2 * y
 		return y
 
+## Tres salidas, cada una en su bus de sonido (Opciones → Sonido):
+##  player     → bus "Motor"    (combustión, turbo, caja, motor de arranque)
+##  player_fx  → bus "Efectos"  (aire, frenos, cambio, golpes, claxon, bocina, intermitente, zumbador)
+##  player_amb → bus "Ambiente" (rodadura, viento, lluvia)
 var player: AudioStreamPlayer
+var player_fx: AudioStreamPlayer
+var player_amb: AudioStreamPlayer
 var playback: AudioStreamGeneratorPlayback
+var playback_fx: AudioStreamGeneratorPlayback
+var playback_amb: AudioStreamGeneratorPlayback
 var buffer_frames := 0
 
 # ---- Entradas (las pone main.gd cada paso de física)
@@ -86,8 +94,6 @@ var air_horn := false
 var rain := 0.0
 var warning := false
 var volume := 0.8
-## Parte de combustión sintetizada (1 = todo sintetizado; con motor grabado se deja un poco de pulso)
-var engine_gain := 1.0
 
 # ---- Estado interno
 var _rpm_prev := 0.0
@@ -120,6 +126,10 @@ var _scrape_lo := Biquad.new()
 var _comp_bp := Biquad.new()
 var _out_lp := Biquad.new()
 var _dc := Biquad.new()
+var _fx_lp := Biquad.new()
+var _fx_dc := Biquad.new()
+var _amb_lp := Biquad.new()
+var _amb_dc := Biquad.new()
 var _hiss_bp := Biquad.new()
 var _rain_lp := Biquad.new()
 var _turbo_phase := 0.0
@@ -145,8 +155,12 @@ var _rng := RandomNumberGenerator.new()
 const CYL_GAIN := [1.0, 0.9, 0.97, 0.86, 1.05, 0.93]
 
 func _init() -> void:
-	_out_lp.lowpass(6500.0, 0.6)
+	_out_lp.lowpass(4200.0, 0.6)
 	_dc.highpass(28.0, 0.7)
+	_fx_lp.lowpass(7500.0, 0.6)
+	_fx_dc.highpass(28.0, 0.7)
+	_amb_lp.lowpass(6000.0, 0.6)
+	_amb_dc.highpass(28.0, 0.7)
 	_hiss_bp.bandpass(3800.0, 0.9)
 	_rain_lp.lowpass(1800.0, 0.6)
 	_wind.bandpass(1400.0, 0.5)
@@ -156,17 +170,26 @@ func _init() -> void:
 	_comp_bp.bandpass(110.0, 2.5)
 	_update_filters(600.0, 0.0)
 
-func _ready() -> void:
+func _make_player(bus: String) -> AudioStreamPlayer:
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = RATE
 	gen.buffer_length = 0.1
-	player = AudioStreamPlayer.new()
-	player.stream = gen
-	player.volume_db = 2.0
-	add_child(player)
-	player.play()
-	playback = player.get_stream_playback()
 	buffer_frames = int(RATE * gen.buffer_length)
+	var p := AudioStreamPlayer.new()
+	p.stream = gen
+	p.volume_db = 2.0
+	p.bus = bus if AudioServer.get_bus_index(bus) >= 0 else "Master"
+	add_child(p)
+	p.play()
+	return p
+
+func _ready() -> void:
+	player = _make_player(Settings.BUS_ENGINE)
+	player_fx = _make_player(Settings.BUS_SFX)
+	player_amb = _make_player(Settings.BUS_AMBIENT)
+	playback = player.get_stream_playback()
+	playback_fx = player_fx.get_stream_playback()
+	playback_amb = player_amb.get_stream_playback()
 
 func air_hiss(strength := 1.0) -> void:
 	_hiss = maxf(_hiss, strength)
@@ -187,14 +210,16 @@ func click() -> void:
 
 func _update_filters(r: float, ld: float) -> void:
 	var pull := maxf(ld, 0.0)
-	_exhaust.bandpass(48.0 + r * 0.028, 2.2)                 # retumbe grave del tubo de escape
-	_pipe.bandpass(140.0 + r * 0.08, 1.4)                    # segundo modo del tubo
-	_growl.bandpass(260.0 + r * 0.12, 1.8)                   # gruñido medio (se oye en altavoces pequeños)
-	_muffler.lowpass(260.0 + r * 0.16 + pull * 220.0, 0.9)   # silencioso: se abre con la carga
-	_block.bandpass(620.0 + r * 0.1, 2.2)                    # bloque y culata
-	_clatter.bandpass(2300.0 + r * 0.35, 3.0)                # "tac" de los inyectores
-	_roar.lowpass(380.0 + r * 0.25 + pull * 300.0, 0.7)      # caudal de gases (ronquido)
-	_intake.bandpass(900.0 + r * 0.5, 1.0)                   # admisión
+	# Diésel grande: las resonancias del escape y del bloque son casi FIJAS (lo que cambia con las
+	# vueltas es el ritmo de los golpes). Si los filtros "suben" con las rpm suena a moto acelerando.
+	_exhaust.bandpass(42.0 + r * 0.012, 1.4)                 # retumbe grave del tubo de escape
+	_pipe.bandpass(105.0 + r * 0.02, 1.1)                    # "chug" del tubo (se oye en altavoces pequeños)
+	_growl.bandpass(190.0 + r * 0.02, 0.8)                   # cuerpo del escape, ancho y ruidoso
+	_muffler.lowpass(150.0 + r * 0.05 + pull * 140.0, 0.8)   # silencioso: se abre algo con la carga
+	_block.bandpass(430.0, 1.2)                              # bloque y culata (fijo)
+	_clatter.bandpass(1500.0 + r * 0.1, 1.6)                 # golpeteo de combustión del diésel
+	_roar.lowpass(260.0 + r * 0.08 + pull * 220.0, 0.7)      # caudal de gases (ronquido)
+	_intake.bandpass(750.0 + r * 0.12, 0.8)                  # admisión
 	_jake.bandpass(180.0 + r * 0.12, 1.4)                    # freno de escape (contrapresión)
 	_turbo_bp.bandpass(1800.0 + _boost_s * 2200.0, 2.5)      # soplido del turbo
 	_road.lowpass(140.0 + speed_kmh * 3.0, 0.8)              # rodadura
@@ -202,10 +227,11 @@ func _update_filters(r: float, ld: float) -> void:
 func _process(delta: float) -> void:
 	if playback == null:
 		return
-	var queued := buffer_frames - playback.get_frames_available()
+	var avail := mini(playback.get_frames_available(), mini(playback_fx.get_frames_available(), playback_amb.get_frames_available()))
+	var queued := buffer_frames - avail
 	var want := int(RATE * TARGET_LATENCY) - queued
 	if want > 0:
-		fill(mini(want, playback.get_frames_available()), delta)
+		fill(mini(want, avail), delta)
 
 func fill(n: int, delta: float) -> PackedVector2Array:
 	var out_buf := PackedVector2Array()
@@ -243,7 +269,9 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 		var pull := maxf(ld, 0.0)
 		var drag := maxf(-ld, 0.0)
 		var noise := _rng.randf_range(-1.0, 1.0)
-		var s := 0.0
+		var s := 0.0          # motor
+		var fx := 0.0         # efectos
+		var amb := 0.0        # ambiente
 		if r > 40.0:
 			var fire_hz := r / 20.0               # 6 cilindros / 2 vueltas = 3 explosiones por vuelta
 			_phase += fire_hz * (1.0 + _jitter) / RATE
@@ -265,24 +293,27 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 				_env = CYL_GAIN[_cyl] * (0.92 + _rng.randf() * 0.16) * maxf(strength, 0.12)
 				_tick = (1.0 - pull * 0.55) * (1.0 if running else 0.25) * (1.2 if r < 800.0 else 1.0)
 			# Pulso de presión: subida rápida, caída exponencial (más larga con carga)
-			var exc := _env * (0.75 + 0.25 * noise)
-			_env *= 0.9965 - pull * 0.0012
+			# Pulso ancho y blando (cilindrada grande, escape largo con silencioso)
+			var exc := _env * (0.8 + 0.2 * noise)
+			_env *= 0.9978 - pull * 0.0008
 			_flow = lerpf(_flow, _env, 0.004)
-			var ex := _exhaust.process(exc) * (1.6 + 1.0 * pull)
-			ex += _pipe.process(exc) * (1.7 + 1.5 * pull)
-			var e := _muffler.process(ex)
-			e += _growl.process(exc) * (0.45 + 1.3 * pull)
-			e += _block.process(exc) * (0.9 + 0.5 * pull)
-			e += _clatter.process(_tick * noise) * 0.55
-			_tick *= 0.93
-			e += _roar.process(noise * _flow) * (0.4 + 2.6 * pull)
-			e += _intake.process(noise) * (0.006 + 0.03 * pull) * clampf(r / 1500.0, 0.3, 1.4)
+			var ex := _exhaust.process(exc) * (2.2 + 1.2 * pull)
+			ex += _pipe.process(exc) * (2.0 + 1.4 * pull)
+			var e := _muffler.process(ex) * 1.3
+			e += sin(_phase * TAU) * _env * (0.12 + 0.1 * pull)        # fundamental del encendido
+			# Medios ruidosos (no tonales): el soplido del escape y el bloque
+			e += _growl.process(noise * _env) * (0.5 + 1.0 * pull)
+			e += _block.process(noise * _env) * (0.18 + 0.18 * pull)
+			e += _clatter.process(_tick * noise) * 0.32
+			_tick *= 0.9
+			e += _roar.process(noise * _flow) * (0.5 + 2.2 * pull)
+			e += _intake.process(noise) * (0.004 + 0.018 * pull) * clampf(r / 1500.0, 0.3, 1.4)
 			if exhaust_brake and drag > 0.05:
 				e += _jake.process(noise * (0.35 + _env * 2.5)) * drag * 1.6
-			s += e * engine_gain
+			s += e * 0.8
 		# Compresor de aire: un golpecito por vuelta mientras carga
 		if _comp_env > 0.001:
-			s += _comp_bp.process(_comp_env * noise * 0.2) * 1.5
+			fx += _comp_bp.process(_comp_env * noise * 0.2) * 1.5
 			_comp_env *= 0.995
 		# Motor de arranque: piñón y motor eléctrico
 		if cranking:
@@ -308,17 +339,19 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 			s += sin(_whine_phase * TAU) * whine_amp * (0.6 + 0.8 * drag)
 		# Rodadura y viento
 		if road_amp > 0.0:
-			s += _road.process(noise) * road_amp * 0.09
-			s += _wind.process(noise) * wind_amp * 0.05
+			amb += _road.process(noise) * road_amp * 0.09
+			amb += _wind.process(noise) * wind_amp * 0.05
 		# Baches: golpe sordo + traqueteo metálico del chasis y el remolque
 		if _bump_env > 0.01:
-			s += _thud.process(noise * _bump_env) * 2.0
+			fx += _thud.process(noise * _bump_env) * 2.0
 			_bump_env *= 0.9992
 		if _rattle > 0.01:
 			if _rng.randf() < 0.004 * _rattle:
 				_click = maxf(_click, 0.35 * _rattle)
 			_rattle *= 0.99975
 		var o := tanh(s * 1.1) * 0.9
+		var e_out := o
+		o = fx
 		# Bajos rozando: chirrido metálico con chasquidos
 		if scrape > 0.01:
 			var crack := 1.0 if _rng.randf() < 0.002 else 0.0
@@ -355,7 +388,7 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 				o += (_air_p[k] * 2.0 - 1.0) * 0.07 * _air_env
 		# Lluvia
 		if rain > 0.01:
-			o += _rain_lp.process(noise) * rain * 0.22
+			amb += _rain_lp.process(noise) * rain * 0.22
 		# Zumbador de aviso
 		if warning:
 			_buzz_t += 1.0 / RATE
@@ -363,11 +396,16 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 				_buzz_phase += 880.0 / RATE
 				_buzz_phase -= floorf(_buzz_phase)
 				o += 0.022 if _buzz_phase < 0.5 else -0.022
-		o = clampf(_dc.process(_out_lp.process(o)) * volume, -1.0, 1.0)
+		var oe := clampf(_dc.process(_out_lp.process(e_out)) * volume, -1.0, 1.0)
+		var of := clampf(_fx_dc.process(_fx_lp.process(o)) * volume, -1.0, 1.0)
+		var oa := clampf(_amb_dc.process(_amb_lp.process(amb)) * volume, -1.0, 1.0)
 		if push:
-			playback.push_frame(Vector2(o, o))
+			playback.push_frame(Vector2(oe, oe))
+			playback_fx.push_frame(Vector2(of, of))
+			playback_amb.push_frame(Vector2(oa, oa))
 		else:
-			out_buf[i] = Vector2(o, o)
+			var m := clampf(oe + of + oa, -1.0, 1.0)
+			out_buf[i] = Vector2(m, m)
 	_rpm_prev = r_target
 	_load_prev = ld_target
 	return out_buf

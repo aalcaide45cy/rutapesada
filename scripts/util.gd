@@ -5,6 +5,7 @@ extends RefCounted
 const L_TERRAIN := 1
 const L_VEHICLE := 2
 const L_CRATE := 4
+const L_BELLY := 8      # lomo central de los montículos: solo chasis y remolque
 
 static func rect_points(size: Vector2, center := Vector2.ZERO) -> PackedVector2Array:
 	var h := size * 0.5

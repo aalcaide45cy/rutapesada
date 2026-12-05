@@ -28,8 +28,13 @@ var chains_owned := false
 var chains_on := false
 var surface := "asfalto"
 var job_time := 0.0
-var engine_samples: EngineSamples
 var pause_menu: CanvasLayer
+var rules: RouteRules                     # límites, radares, gasolineras, descansos y tacógrafo
+var route_bar: RouteBar
+var hud_root: Control
+var ap_refuel := false                    # el autopiloto mantiene la tecla del surtidor
+var ap_steep_t := 0.0
+var ap_stop_x := -1.0                     # el autopiloto va a parar en esta área (repostar / descansar)
 
 var truck: Truck
 var trailer: Trailer
@@ -50,15 +55,19 @@ var hud_help: Label
 var msg_panel: PanelContainer
 var dash: Dashboard
 var legend_panel: PanelContainer
+var legend_tab: Button
 var legend_label: RichTextLabel
 var legend_label2: RichTextLabel
 var audio: EngineAudio
 var handbrake := true                     # el camión empieza aparcado
 var menu: OptionsMenu
 var msg: Label
+var guide: RichTextLabel           # "qué hacer ahora" con la tecla, siempre visible arriba
+var guide_panel: PanelContainer
 var msg_time := 0.0
 var start_x := 0.0
 var stuck_time := 0.0
+var _dump_warned := false
 
 # Modos para pruebas / grabación
 var autopilot := false
@@ -76,10 +85,16 @@ func _ready() -> void:
 	Settings.apply_video()
 	Settings.apply_audio()
 	_setup_job()
+	Music.play_context("drive")
 	_build_background()
 	_build_terrain()
 	_build_zones()
-	_spawn_vehicle(Vector2(320, GROUND_Y - 66))
+	var spawn := Vector2(320, GROUND_Y - 66)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--start-x="):     # pruebas: empezar en otro punto de la ruta (ya cargado)
+			var sx := float(a.substr(10))
+			spawn = Vector2(sx, height_at(sx) - 110)
+	_spawn_vehicle(spawn)
 	env = WorldEnv.new()
 	add_child(env)
 	env.setup(cam)
@@ -96,7 +111,7 @@ func _ready() -> void:
 	if flat_test:
 		obstacles.build(self, [], [])      # pista de pruebas sin obstáculos
 	else:
-		obstacles.build(self, map.get("mounds", [1060.0]), map.get("bridges", [8040.0]))
+		obstacles.build(self, MapDB.mounds(map), MapDB.bridges(map))
 	lights = TruckLights.new()
 	lights.build(truck.chassis, trailer.frame, _light_pos)
 	if not spec.is_empty():
@@ -116,7 +131,16 @@ func _ready() -> void:
 	truck.auto_gearbox = Settings.default_auto
 	_build_hud()
 	sys.blink_tick.connect(audio.click)
-	show_msg("Pulsa %s para dar contacto y otra vez para arrancar. Luego %s para meter D" % [Settings.keys_text("ignition"), Settings.keys_text("shift_up")])
+	rules = RouteRules.new()
+	add_child(rules)
+	rules.setup(self, hud_root)
+	rules.build_world(self)
+	route_bar.rules = rules
+	var km := MapDB.route_km(map)
+	if job.is_empty():
+		show_msg("%s · %.1f km hasta DESCARGA. Sigue las indicaciones de AHORA" % [map.get("name", ""), km])
+	else:
+		show_msg("%s, %s t · %.1f km hasta DESCARGA. Sigue AHORA" % [job.cargo, str(job.weight_t), km])
 	if "--luces" in args:
 		sys.lights_mode = 2
 		sys.high_beam = true
@@ -138,6 +162,8 @@ func _ready() -> void:
 		add_child(load("res://tests/flow_test.gd").new())
 	if "--audio-demo" in args:
 		add_child(load("res://tests/audio_demo.gd").new())
+	if "--restart-test" in args:
+		add_child(load("res://tests/restart_test.gd").new())
 	if "--phys" in args:
 		add_child(load("res://tests/physics_test.gd").new())
 	if "--menu" in args:
@@ -153,6 +179,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		load_cargo()
 	elif event.is_action("refuel"):
 		refuel()
+	elif event.is_action("repair"):
+		rules.repair()
 	elif event.is_action("reset"):
 		get_tree().reload_current_scene()      # en partida, el encargo sigue (vuelve a empezar)
 	elif event.is_action("flip"):
@@ -198,10 +226,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		sys.toggle_lights()
 	elif event.is_action("high_beam"):
 		sys.toggle_high_beam()
-	elif event.is_action("ind_left"):
-		sys.set_indicator(-1)
-	elif event.is_action("ind_right"):
-		sys.set_indicator(1)
+	elif event.is_action("music_next"):
+		Music.next_track()
+		show_msg("Música: %s" % Music.now_playing() if Music.has_music() else "No hay música en audio/music/")
 	elif event.is_action("hazards"):
 		sys.hazards = not sys.hazards
 	elif event.is_action("beacon"):
@@ -215,9 +242,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action("toggle_range"):
 		show_msg(truck.toggle_range())
 	elif event.is_action("legend"):
-		Settings.show_legend = not Settings.show_legend
-		Settings.save()
-		_refresh_legend()
+		_toggle_legend()
 	elif event.is_action("menu"):
 		_open_pause()
 
@@ -252,7 +277,7 @@ func _build_terrain() -> void:
 	var x := WORLD_X.x
 	while x <= WORLD_X.y:
 		pts.append(Vector2(x, height_at(x)))
-		x += 25.0
+		x += MapDB.STEP
 	var top := pts.duplicate()
 	pts.append(Vector2(WORLD_X.y, 2200))
 	pts.append(Vector2(WORLD_X.x, 2200))
@@ -262,22 +287,28 @@ func _build_terrain() -> void:
 	ground.collision_mask = 0
 	ground.physics_material_override = Util.material(1.4)
 	add_child(ground)
+	# Colisión de la calzada como una cadena de segmentos sin cortes. (Antes iba en trozos de polígono
+	# y en cada costura había un borde interior: a velocidad las ruedas chocaban contra él, la suspensión
+	# se hundía de golpe y la rueda podía quedarse metida en el suelo.)
 	var col := CollisionPolygon2D.new()
+	col.build_mode = CollisionPolygon2D.BuildMode.BUILD_SEGMENTS
 	col.polygon = pts
 	ground.add_child(col)
 	WorldArt.dress_terrain(ground, pts, top)
 	# Muros en los extremos
 	Util.add_box(ground, Vector2(60, 1600), Vector2(WORLD_X.x + 30, GROUND_Y - 600), Color(0.3, 0.25, 0.2))
 	Util.add_box(ground, Vector2(60, 1600), Vector2(WORLD_X.y - 30, GROUND_Y - 600), Color(0.3, 0.25, 0.2))
-	# Postes con distancia cada 20 m
+	# Hitos de distancia cada 100 m (en las mismas unidades que el cuentakilómetros) hasta la descarga
+	var km_px := TruckSystems.PX_PER_KMH * 3600.0
 	var m := 0
 	x = 0.0
-	while x < WORLD_X.y - 200:
+	while x < PAD_ZONE.x - 200.0:
 		var gy := height_at(x)
 		WorldArt.marker(self, Vector2(x, gy))
-		_label(str(m) + " m", Vector2(x - 20, gy - 95), 16, Color(1, 1, 1), -2)
-		x += 20.0 * PX_PER_M
-		m += 20
+		var left := (PAD_ZONE.x - x) / km_px
+		_label("%.1f km\n→ %.1f" % [m / 1000.0, left], Vector2(x - 20, gy - 112), 15, Color(1, 1, 1), -2)
+		x += 0.1 * km_px
+		m += 100
 	# Granja, casas, postes, señales y, fuera de todo eso, árboles, arbustos y rocas
 	var used := WorldArt.decorate_route(self, height_at, LOAD_ZONE, FUEL_ZONE, PAD_ZONE, WORLD_X)
 	used.append_array([Vector2(LOAD_ZONE.x - 480, FUEL_ZONE.y + 140), Vector2(PAD_ZONE.x - 300, PAD_ZONE.y + 160)])
@@ -434,7 +465,7 @@ func crates_in_bed() -> int:
 	return n
 
 func load_cargo() -> void:
-	if not _in_zone(trailer.bed_center_global().x, LOAD_ZONE):
+	if not _in_zone(trailer.bed_center_global().x, LOAD_ZONE) and not "--start-x" in str(OS.get_cmdline_user_args()):
 		show_msg("Coloca el remolque bajo el pórtico de CARGA")
 		return
 	if absf(truck.speed()) > 40.0:
@@ -525,32 +556,14 @@ func _remove_crate(c: RigidBody2D, ok: bool) -> void:
 	tw.tween_property(c, "modulate:a", 0.0, 0.8)
 	tw.tween_callback(c.queue_free)
 
+## Al pulsar la tecla del surtidor: el repostaje en sí va mientras se mantiene (RouteRules).
 func refuel() -> void:
-	if not _in_zone(truck.chassis.global_position.x, FUEL_ZONE):
-		show_msg("Ve a la gasolinera para repostar o reparar")
-		return
-	if absf(truck.speed()) > 20.0:
-		show_msg("Para el camión")
-		return
-	var parts: PackedStringArray = []
-	var liters := minf(sys.fuel_max - sys.fuel, _cash() / FUEL_PRICE)
-	if liters > 0.5:
-		sys.fuel += liters
-		_pay(int(ceil(liters * FUEL_PRICE)))
-		parts.append("%d L de gasóleo" % int(liters))
-	var ab := minf(TruckSystems.ADBLUE_MAX - sys.adblue, _cash() / ADBLUE_PRICE)
-	if ab > 0.5:
-		sys.adblue += ab
-		_pay(int(ceil(ab * ADBLUE_PRICE)))
-		parts.append("%d L de AdBlue" % int(ab))
-	if sys.damage_total() > 0.5:
-		if _cash() >= sys.repair_cost():
-			_pay(sys.repair_cost())
-			sys.repair_all()
-			parts.append("reparación")
-		else:
-			parts.append("sin dinero para reparar ($%d)" % sys.repair_cost())
-	show_msg(("Gasolinera: " + ", ".join(parts)) if parts.size() > 0 else "Todo lleno y sin averías")
+	var x := truck.chassis.global_position.x
+	if rules.fuel_stop_at(x).is_empty():
+		var nf := rules.next_fuel(x)
+		show_msg(("Aquí no hay surtidor. Próxima gasolinera a %s" % _metres_text(float(nf.x) - x)) if not nf.is_empty() else "Aquí no hay surtidor")
+	elif absf(truck.speed()) > 8.0:
+		show_msg("Para el camión junto al surtidor")
 
 # ---------------------------------------------------------------- loop
 func _physics_process(delta: float) -> void:
@@ -568,10 +581,12 @@ func _physics_process(delta: float) -> void:
 	sys.horn = Input.is_action_pressed("horn") and (sys.contact or truck.engine_running)
 	sys.air_horn = Input.is_action_pressed("air_horn") and truck.air[1] > 1.0
 	throttle = sys.update(delta, throttle, brake)
+	rules.update(delta)
 	if chains_on:
 		var cap := Tyres.CHAINS_KMH * TruckSystems.PX_PER_KMH
 		truck.speed_cap = cap if truck.speed_cap <= 0.0 else minf(truck.speed_cap, cap)
 	truck.train_mass = _train_mass()
+	truck.brake_wheels = truck.wheels.size() + (trailer.wheels.size() if is_instance_valid(hitch_joint) else 0)
 	truck.drive(throttle, brake, sys.fuel > 0.0, delta)
 	_update_coupling(delta)
 	# Agarre de cada rueda según el firme que pisa, el neumático montado, las cadenas y el agua
@@ -585,7 +600,12 @@ func _physics_process(delta: float) -> void:
 	truck.roll_res = Tyres.roll(surface, tyre)
 	# Remolque: frena con el camión; si está suelto, su freno de emergencia queda echado
 	if is_instance_valid(hitch_joint):
-		trailer.apply_brake(clampf(truck.air_min() / Truck.AIR_WARN, 0.25, 1.0) if truck.braking else (1.0 if truck.spring_brake else 0.0), delta)
+		var tb := truck.brake_press
+		var tt := truck.brake_wheel_t
+		if truck.spring_brake:
+			tb = 1.0
+			tt = maxf(tt, Truck.BRAKE_T)
+		trailer.apply_brake(tb, delta, tt)
 	else:
 		trailer.apply_brake(1.0, delta)
 	if audio:
@@ -606,19 +626,14 @@ func _physics_process(delta: float) -> void:
 		audio.air_horn = sys.air_horn
 		audio.rain = env.rain
 		audio.volume = 1.0
-		var recorded := Settings.engine_recorded and engine_samples != null
-		audio.engine_gain = (0.22 if recorded else 1.0) * Settings.vol_engine / maxf(Settings.vol_sfx, 0.05)
-		if engine_samples:
-			engine_samples.rpm = truck.rpm
-			engine_samples.load_signal = truck.load_signal
-			engine_samples.running = truck.engine_running and recorded
-			engine_samples.volume = 1.0 if recorded else 0.0
 		audio.warning = (sys.contact or truck.engine_running) and (truck.air_min() < Truck.AIR_WARN or sys.oil_bar < 0.9 and truck.engine_running)
 	lights.update(sys, truck, is_instance_valid(hitch_joint), env.is_dark(), sim_time)
+	if wfx:
+		truck.wiper_pos = wfx.wiper_pos()
 	if truck.engine_running and truck.air_min() < Truck.AIR_SPRING and absf(throttle) > 0.0 and int(sim_time * 2.0) % 6 == 0:
 		show_msg("Cargando calderines… el freno de muelle se suelta a %.1f bar" % Truck.AIR_SPRING)
 	# Atascado en una rampa con el embrague patinando: avisar de la reductora
-	if truck.clutch < 1.0 and truck.throttle_pedal > 0.8 and truck.speed() < 12.0 and truck.gear == 2 and not truck.low_range:
+	if truck.throttle_pedal > 0.8 and truck.speed() < 12.0 and truck.gear == 2 and not truck.low_range and truck.engine_running:
 		stuck_time += delta
 		if stuck_time > 2.5:
 			stuck_time = -4.0
@@ -628,10 +643,25 @@ func _physics_process(delta: float) -> void:
 	else:
 		stuck_time = maxf(0.0, stuck_time - delta)
 	obstacles.update(delta)
-	trailer.set_dump(dump)
+	# La caja basculante se mueve con la hidráulica de la tractora (toma de fuerza): solo con el
+	# remolque enganchado y el motor en marcha. Suelto o con el motor parado se queda como está.
+	var can_dump := is_instance_valid(hitch_joint) and truck.engine_running
+	if dump and not can_dump and not _dump_warned:
+		_dump_warned = true
+		show_msg("Para bascular, engancha el remolque (%s) y arranca el motor: la hidráulica va con la toma de fuerza" % Settings.keys_text("hitch"))
+	if not dump:
+		_dump_warned = false
+	trailer.set_dump(dump and can_dump)
+	trailer.hydraulics_on = can_dump
 	trailer.set_ride_lift(truck.susp_len - Truck.SUSP_DEFAULT, delta)
 	_update_crates(delta)
 	_update_job(delta)
+	if test_log and "--ejes" in OS.get_cmdline_user_args() and Engine.get_physics_frames() % 30 == 0:
+		var ax: Array = truck.axle_loads()
+		var ln: PackedStringArray = []
+		for i in truck.springs.size():
+			ln.append("%.1f" % truck.chassis.to_global(truck.spring_anchors[i]).distance_to(truck.wheels[i].global_position))
+		print("EJES t=%.1f x=%.0f v=%.0f kmh=%.0f ax=%.1f/%.1f len=%s susp=%.1f tgt=%.1f rot=%.1f tr=%.1f" % [sim_time, truck.chassis.global_position.x, truck.speed(), truck.speed() / TruckSystems.PX_PER_KMH, ax[0], ax[1], ",".join(ln), truck.susp_len, truck.susp_target, rad_to_deg(truck.chassis.rotation), rad_to_deg(trailer.frame.rotation)])
 	if test_log and Engine.get_physics_frames() % 60 == 0:
 		print("air=%.1f gear=%s rpm=%d susp=%.0f t=%.1f x=%.0f y=%.0f rot=%.0f v=%.0f bedtilt=%.1f crates=%d inbed=%d deliv=%d lost=%d state=%s low=%s cl=%.2f thr=%.2f pf=%.2f dmg=%d hold=%.1f sb=%s spin=%.1f/%.1f/%.1f st=%.2f ld=%.2f bo=%.2f c=%d/%d" % [truck.air_min(), truck.gear_name(), truck.rpm, truck.susp_len, sim_time, truck.chassis.global_position.x, truck.chassis.global_position.y, rad_to_deg(truck.chassis.rotation), truck.speed(), trailer.bed_tilt_deg(), crates.size(), crates_in_bed(), delivered, lost, ap_state, truck.low_range, truck.clutch, truck.throttle_pedal, truck.power_factor, int(sys.damage_total()), truck.hill_hold, truck.spring_brake, truck.wheels[0].angular_velocity, truck.wheels[1].angular_velocity, truck.spin_f, truck.shift_timer, truck.load_signal, truck.boost, truck.wheels[0].get_contact_count(), truck.wheels[1].get_contact_count()])
 
@@ -657,11 +687,17 @@ func _process(delta: float) -> void:
 					get_viewport().get_texture().get_image().save_png("/tmp/claude-0/shot_%s.png" % t)
 	# Cámara algo por debajo del camión: así el camión queda en la parte libre de la pantalla, sobre el cuadro
 	var target := truck.chassis.global_position + Vector2(truck.chassis.linear_velocity.x * 0.35, -40.0 + 95.0 / cam.zoom.y)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--cam="):         # pruebas: mirar otro punto de la ruta (capturas)
+			var cp := a.substr(6).split(",")
+			var cx := float(cp[0])
+			target = Vector2(cx, height_at(cx) - (float(cp[1]) if cp.size() > 1 else 140.0))
 	cam.global_position = target
 	var dist := (truck.chassis.global_position.x - start_x) / PX_PER_M
 	var on := is_instance_valid(hitch_joint)
 	dash.hitched = on
 	dash.trailer_load = trailer.axle_load()
+	dash.speed_limit = rules.limit
 	var n := crates_in_bed()
 	hud_vals["money"].text = UiKit.money_text(_cash())
 	if job.is_empty():
@@ -670,7 +706,20 @@ func _process(delta: float) -> void:
 		var tl := float(job.time_limit)
 		var tt := ("  ·  %s" % UiKit.time_text(maxf(0.0, tl - job_time))) if tl > 0.0 else ""
 		hud_vals["job"].text = ("%s %s t → DESCARGA%s" % [job.cargo, str(job.weight_t), tt]) if loaded_once else ("%s: carga en el pórtico de CARGA%s" % [job.cargo, tt])
-	hud_vals["dist"].text = "%d m" % int(dist)
+	hud_vals["dist"].text = "%.2f km" % (dist * PX_PER_M / TruckSystems.PX_PER_KMH / 3600.0)
+	if guide:
+		guide.text = _guide_text()
+		# Con la leyenda desplegada, la guía y los avisos se centran en el hueco que queda a su izquierda
+		var w := get_viewport().get_visible_rect().size.x
+		var free_w := w
+		if legend_panel.visible:
+			free_w = w - legend_panel.size.x - 28.0
+		var h := get_viewport().get_visible_rect().size.y
+		for p in [guide_panel, msg_panel]:
+			p.reset_size()                 # que el recuadro se ajuste al texto (crece y encoge)
+			var cx := minf(w * 0.5, free_w * 0.5)
+			p.position.x = maxf(8.0, cx - p.size.x * 0.5)
+			p.position.y = h - (Dashboard.H + (14.0 if p == guide_panel else 66.0)) - p.size.y
 	hud_vals["load"].text = "%d cajas" % n
 	hud_vals["deliv"].text = str(delivered)
 	hud_vals["lost"].text = str(lost)
@@ -686,6 +735,109 @@ func _process(delta: float) -> void:
 		msg_time -= delta
 		msg_panel.modulate.a = clampf(msg_time * 2.0, 0.0, 1.0)
 
+## Tecla de una acción como "chapa" para la guía.
+func _k(action: String) -> String:
+	return "[color=#ffb347][b][%s][/b][/color]" % Settings.keys_text(action)
+
+func _metres_text(px: float) -> String:
+	var m := absf(px) / (PX_PER_M / TruckSystems.SPEED_SCALE)
+	return ("%.1f km" % (m / 1000.0)) if m >= 1000.0 else ("%d m" % int(snappedf(m, 10.0)))
+
+## Siguiente paso para el jugador, según el estado del camión, el remolque y la carga.
+func _guide_text() -> String:
+	var head := "[color=#ff9420][b]AHORA:[/b][/color] "
+	var v := absf(truck.speed())
+	var x := truck.chassis.global_position.x
+	var bed_x := trailer.bed_center_global().x
+	var hitched := is_instance_valid(hitch_joint)
+	var in_bed := crates_in_bed()
+	var tilt := absf(trailer.bed_tilt_deg())
+	var carrying := in_bed > 0
+	var all_done := job_closed or (not job.is_empty() and loaded_once and in_bed == 0 and tilt < 5.0 and delivered + lost >= int(job.crates))
+	if all_done:
+		return head + "encargo terminado. Pulsa %s y vuelve a la base para cobrar" % _k("menu")
+	if sys.fuel <= 0.0:
+		if not rules.fuel_stop_at(x).is_empty():
+			return head + "sin gasóleo, pero estás en el surtidor: pon el freno de mano y mantén %s" % _k("refuel")
+		return head + "sin gasóleo. Pulsa %s para reiniciar el encargo (en las gasolineras se reposta manteniendo %s)" % [_k("reset"), _k("refuel")]
+	if not truck.engine_running:
+		if truck.cranking:
+			return head + "arrancando…"
+		if not sys.contact:
+			return head + "pulsa %s para dar el contacto (y otra vez para arrancar el motor)" % _k("ignition")
+		return head + "pulsa %s otra vez para arrancar el motor" % _k("ignition")
+	if not hitched:
+		var d := truck.hitch_global().distance_to(trailer.hitch_global())
+		if coupling:
+			return head + "enganchando el remolque…"
+		if d < 70.0:
+			return head + "pulsa %s para enganchar el remolque" % _k("hitch")
+		return head + "recula hasta el remolque con %s (marcha atrás) y pulsa %s para engancharlo" % [_k("reverse"), _k("hitch")]
+	if truck.air_min() < Truck.AIR_SPRING:
+		return head + "espera a que carguen los calderines (%.1f de %.1f bar). Acelerando un poco en punto muerto cargan antes" % [truck.air_min(), Truck.AIR_SPRING]
+	if Settings.handbrake_toggle and handbrake:
+		return head + "quita el freno de mano con %s para poder moverte" % _k("handbrake")
+	var moving_needed := tilt <= 5.0 and not (_in_zone(bed_x, LOAD_ZONE) and not carrying and (job.is_empty() or not loaded_once)) and not (_in_zone(bed_x, PAD_ZONE) and carrying)
+	if moving_needed and truck.gear_name() == "N" and v < 20.0:
+		if truck.auto_gearbox:
+			return head + "mete la marcha: %s pasa a D (adelante) y %s a R (atrás); luego acelera con %s" % [_k("shift_up"), _k("shift_down"), _k("accelerate")]
+		return head + "mete 1ª con %s y acelera con %s" % [_k("shift_up"), _k("accelerate")]
+	# Descargando o con la caja levantada
+	if tilt > 5.0:
+		if carrying:
+			return head + "sigue manteniendo %s hasta que caigan todas las cajas" % _k("dump")
+		return head + "caja vacía: suéltala (%s) para que baje antes de circular" % _k("dump")
+	# Descanso del tacógrafo
+	if rules.resting:
+		return head + "descansando… pausa %d de 45 min (no te muevas; con el freno de mano puesto)" % int(sys.break_min)
+	var at_stop := not rules.stop_at(x).is_empty() or _in_zone(x, LOAD_ZONE)
+	if at_stop and v < 20.0 and sys.drive_min > RouteRules.TACHO_WARN_MIN - 60.0:
+		return head + "aprovecha para descansar: para, pon el freno de mano (%s) y espera unos segundos" % _k("handbrake")
+	if not rules.fuel_stop_at(x).is_empty() and v < 20.0:
+		if rules.pumping:
+			return head + "repostando… suelta %s cuando quieras parar" % _k("refuel")
+		if sys.fuel < sys.fuel_max * 0.95 or sys.adblue < TruckSystems.ADBLUE_MAX * 0.95:
+			return head + "gasolinera: pon el freno de mano (%s) y mantén %s para repostar%s" % [_k("handbrake"), _k("refuel"), ("; %s repara" % _k("repair")) if sys.damage_total() > 5.0 else ""]
+		if sys.damage_total() > 5.0:
+			return head + "depósitos llenos. Pulsa %s para reparar el camión (%s)" % [_k("repair"), UiKit.money_text(sys.repair_cost())]
+	if not carrying and (job.is_empty() or not loaded_once):
+		if _in_zone(bed_x, LOAD_ZONE):
+			if v > 40.0:
+				return head + "para el camión bajo el pórtico de CARGA (%s)" % _k("brake")
+			return head + "pulsa %s para cargar el remolque" % _k("load")
+		var dl := bed_x - (LOAD_ZONE.x + LOAD_ZONE.y) * 0.5
+		return head + "vuelve al pórtico de CARGA: está a %s hacia %s" % [_metres_text(dl), "la izquierda" if dl > 0.0 else "la derecha"]
+	if not carrying and job.is_empty():
+		var dl2 := bed_x - (LOAD_ZONE.x + LOAD_ZONE.y) * 0.5
+		return head + "remolque vacío: vuelve a CARGA (%s a la izquierda) para otra tanda" % _metres_text(dl2)
+	# Con carga: hacia la descarga, avisando de los obstáculos
+	if _in_zone(bed_x, PAD_ZONE):
+		if v > 25.0:
+			return head + "para con el remolque dentro de la zona de DESCARGA (%s)" % _k("brake")
+		return head + "mantén %s para bascular y descargar en la zona" % _k("dump")
+	if bed_x > PAD_ZONE.y:
+		return head + "te has pasado la DESCARGA: recula %s con %s" % [_metres_text(bed_x - PAD_ZONE.y), _k("reverse")]
+	var tip := ""
+	for mx in obstacles.mounds:
+		var dm: float = mx - x
+		if dm > -300.0 and dm < 2400.0:
+			tip = "  ·  [color=#ffd24a]montículo a %s: sube la suspensión (mantén %s)[/color]" % [_metres_text(maxf(0.0, dm)), _k("susp_up")] if truck.susp_len < truck.susp_max - 4.0 else "  ·  montículo: pasa despacio"
+	for bx in obstacles.bridges:
+		var db: float = bx - x
+		if db > -200.0 and db < 2600.0:
+			tip = "  ·  [color=#ffd24a]puente bajo a %s: baja la suspensión (mantén %s)[/color]" % [_metres_text(maxf(0.0, db)), _k("susp_down")] if truck.susp_len > truck.susp_min + 1.0 else "  ·  puente bajo: suspensión baja OK, sigue despacio"
+	if tip == "" and truck.low_range and truck.gear >= 6 and absf(rad_to_deg(truck.chassis.rotation)) < 3.0:
+		tip = "  ·  reductora puesta: en llano, para y quítala (%s) para ir más rápido" % _k("toggle_range")
+	if tip == "" and sys.drive_min > RouteRules.TACHO_WARN_MIN:
+		var nr := rules.next_rest(x)
+		tip = "  ·  [color=#ff6b5a]tacógrafo: tienes que descansar%s[/color]" % ((" (área a %s, o para con el motor apagado)" % _metres_text(float(nr.x) - x)) if not nr.is_empty() else ": para, apaga el motor y pon el freno de mano")
+	if tip == "" and rules.over_time > 1.0:
+		tip = "  ·  [color=#ff6b5a]vas a %d en un tramo de %d: frena[/color]" % [int(v / TruckSystems.PX_PER_KMH), rules.limit]
+	if tip == "" and sys.fuel < sys.fuel_max * 0.25:
+		var nf := rules.next_fuel(x)
+		tip = "  ·  [color=#ff6b5a]gasóleo bajo%s[/color]" % ((": gasolinera a %s" % _metres_text(float(nf.x) - x)) if not nf.is_empty() else "")
+	return head + "lleva la carga a DESCARGA →  faltan %s%s" % [_metres_text(PAD_ZONE.x - bed_x), tip]
+
 func show_msg(t: String) -> void:
 	if msg:
 		msg.text = t
@@ -697,6 +849,7 @@ func _build_hud() -> void:
 	add_child(layer)
 	# Raíz a pantalla completa: todo va anclado a esquinas/bordes, así encaja en 16:9, 16:10 o ultrapanorámico
 	var root := Control.new()
+	hud_root = root
 	root.name = "HudRoot"
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -740,6 +893,38 @@ func _build_hud() -> void:
 	vb.add_child(help)
 	hud_help = help
 
+	# Línea de la ruta (arriba, entre la tarjeta del encargo y la leyenda)
+	route_bar = RouteBar.new()
+	route_bar.main = self
+	route_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	route_bar.offset_left = 356
+	route_bar.offset_right = -164
+	route_bar.offset_top = 12
+	route_bar.offset_bottom = 12 + RouteBar.H
+	root.add_child(route_bar)
+
+	# Guía: qué hay que hacer ahora mismo y con qué tecla (sobre el cuadro de instrumentos)
+	guide_panel = PanelContainer.new()
+	guide_panel.add_theme_stylebox_override("panel", HudTheme.panel(10, 16.0, HudTheme.ACCENT))
+	guide_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	guide_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	guide_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	guide_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	guide_panel.offset_bottom = -(Dashboard.H + 14.0)
+	guide_panel.offset_top = guide_panel.offset_bottom
+	root.add_child(guide_panel)
+	guide = RichTextLabel.new()
+	guide.bbcode_enabled = true
+	guide.fit_content = true
+	guide.scroll_active = false
+	guide.autowrap_mode = TextServer.AUTOWRAP_OFF
+	guide.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	guide.add_theme_font_override("normal_font", HudTheme.FONT_SEMI)
+	guide.add_theme_font_override("bold_font", HudTheme.FONT_BOLD)
+	guide.add_theme_font_size_override("normal_font_size", 17)
+	guide.add_theme_font_size_override("bold_font_size", 17)
+	guide_panel.add_child(guide)
+
 	# Avisos (sobre el cuadro de instrumentos)
 	msg_panel = PanelContainer.new()
 	msg_panel.add_theme_stylebox_override("panel", HudTheme.panel(18, 18.0))
@@ -747,7 +932,7 @@ func _build_hud() -> void:
 	msg_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	msg_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	msg_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	msg_panel.offset_bottom = -(Dashboard.H + 22.0)
+	msg_panel.offset_bottom = -(Dashboard.H + 66.0)
 	msg_panel.modulate.a = 0.0
 	root.add_child(msg_panel)
 	msg = HudTheme.label("", 19, HudTheme.INK, HudTheme.FONT_SEMI)
@@ -759,9 +944,9 @@ func _build_hud() -> void:
 	dash.truck = truck
 	dash.sys = sys
 	dash.env = env
-	dash.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	dash.offset_left = -Dashboard.W * 0.5
-	dash.offset_right = Dashboard.W * 0.5
+	dash.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	dash.offset_left = 6
+	dash.offset_right = -6
 	dash.offset_top = -Dashboard.H - 6.0
 	dash.offset_bottom = -6.0
 	root.add_child(dash)
@@ -772,6 +957,7 @@ func _build_hud() -> void:
 	wfx = WindshieldFx.new()
 	wfx.env = env
 	wfx.sys = sys
+	wfx.truck = truck
 	wlayer.add_child(wfx)
 
 	# Leyenda de teclas (arriba a la derecha)
@@ -781,8 +967,17 @@ func _build_hud() -> void:
 	legend_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	legend_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	legend_panel.offset_right = -14
-	legend_panel.offset_top = 14
+	legend_panel.offset_top = 80
 	root.add_child(legend_panel)
+	# Pestaña para plegar / desplegar la leyenda (también con F1); se recuerda entre partidas
+	legend_tab = UiKit.button("", _toggle_legend, 14)
+	legend_tab.focus_mode = Control.FOCUS_NONE
+	legend_tab.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	legend_tab.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	legend_tab.offset_right = -14
+	legend_tab.offset_top = 14
+	legend_tab.offset_bottom = 46
+	root.add_child(legend_tab)
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 18)
 	legend_panel.add_child(cols)
@@ -805,10 +1000,6 @@ func _build_hud() -> void:
 	_refresh_legend()
 	audio = EngineAudio.new()
 	add_child(audio)
-	audio.player.bus = Settings.BUS_SFX
-	if EngineSamples.available():
-		engine_samples = EngineSamples.new()
-		add_child(engine_samples)
 	truck.shifted.connect(func(_g): audio.gear_shift())
 	truck.air_purged.connect(func(): audio.air_hiss(0.5))
 	truck.brake_released.connect(audio.air_hiss)
@@ -819,6 +1010,8 @@ func _refresh_legend() -> void:
 	if not legend_label:
 		return
 	legend_panel.visible = Settings.show_legend
+	if legend_tab:
+		legend_tab.text = ("▾ Ocultar teclas (%s)" if Settings.show_legend else "▸ Mostrar teclas (%s)") % Settings.keys_text("legend")
 	var cols_txt := ["", ""]
 	for gi in Settings.GROUPS.size():
 		var g = Settings.GROUPS[gi]
@@ -835,11 +1028,16 @@ func _refresh_legend() -> void:
 	if hud_help:
 		hud_help.text = "%s teclas  ·  %s opciones" % [Settings.keys_text("legend"), Settings.keys_text("menu")]
 
+func _toggle_legend() -> void:
+	Settings.show_legend = not Settings.show_legend
+	Settings.save()
+	_refresh_legend()
+
 # ---------------------------------------------------------------- autopilot (demo / tests)
 func _autopilot(delta: float) -> Array:
 	ap_timer += delta
-	if test_log and sim_time > 300.0:
-		print("AUTOPILOT ATASCADO t=%.1f x=%.0f" % [sim_time, truck.chassis.global_position.x])
+	if test_log and sim_time > 300.0 + float(map.get("length", 10200.0)) / 60.0:
+		print("AUTOPILOT ATASCADO t=%.1f x=%.0f motor=%.0f embrague=%.0f frenos=%.0f dif=%.0f" % [sim_time, truck.chassis.global_position.x, sys.dmg_engine, sys.dmg_clutch, sys.dmg_brakes, sys.dmg_diff])
 		get_tree().quit()
 	match ap_state:
 		"load":
@@ -853,23 +1051,82 @@ func _autopilot(delta: float) -> Array:
 			else:
 				var v := truck.speed()
 				# Como haría un conductor: 4x4 en barro, nieve o arena; bloqueo en el barro a poca velocidad
-				truck.awd = truck.awd_capable and surface in ["barro", "nieve", "arena"]
+				var at_mound := false
+				for mx1 in obstacles.mounds:
+					if truck.chassis.global_position.x > mx1 - 1100.0 and trailer.frame.global_position.x < mx1 + 400.0:
+						at_mound = true
+				# …y también en las rampas fuertes con firme suelto (como haría un conductor con carga)
+				var steep := rad_to_deg(truck.chassis.rotation) < -4.0 and surface != "asfalto"
+				if steep:
+					ap_steep_t = 4.0
+				ap_steep_t = maxf(0.0, ap_steep_t - delta)
+				truck.awd = truck.awd_capable and (surface in ["barro", "nieve", "arena"] or at_mound or ap_steep_t > 0.0)
 				# …y el bloqueo en barro, o en cualquier firme suelto en cuanto una rueda patina
 				var slipping := false
 				for w in truck.wheels:
 					if absf(w.angular_velocity) * Truck.WHEEL_R > absf(v) * 1.3 + 40.0:
 						slipping = true
-				truck.diff_lock = absf(v) < 300.0 and (surface == "barro" or (slipping and surface != "asfalto"))
+				truck.diff_lock = absf(v) < 28.0 * TruckSystems.PX_PER_KMH and (surface == "barro" or (slipping and surface != "asfalto"))
+				# Reductora: se quita en cuanto el terreno vuelve a ser llano (si no, va a paso de hombre)
+				var near_mound := false
+				for mx0 in obstacles.mounds:
+					if truck.chassis.global_position.x > mx0 - 1100.0 and trailer.frame.global_position.x < mx0 + 400.0:
+						near_mound = true
+				if truck.low_range and not near_mound and absf(v) < 55.0 and truck.gear >= 4 and rad_to_deg(truck.chassis.rotation) > -3.0:
+					truck.toggle_range()
 				if not "--nosusp" in OS.get_cmdline_user_args():
 					truck.susp_target = obstacles.suggested_susp(truck.chassis.global_position.x + 160.0, trailer.frame.global_position.x - 140.0)
-				var vmax := 520.0 if hinge_x < PAD_ZONE.x - 900.0 else 220.0
+				var tx := truck.chassis.global_position.x
+				# Paradas: repostar con menos de medio depósito y descansar antes de que se acabe el tacógrafo
+				if ap_stop_x < 0.0:
+					var nf := rules.next_fuel(tx)
+					var nr := rules.next_rest(tx)
+					if sys.fuel < sys.fuel_max * 0.5 and not nf.is_empty() and float(nf.x) - tx > 900.0:
+						ap_stop_x = float(nf.x)
+					elif sys.drive_min > 20.0 and not nr.is_empty() and float(nr.x) - tx > 900.0:
+						# ¿Llego a la siguiente parada (o a la descarga) sin pasarme del tacógrafo? Si no, descanso en esta.
+						var nr2 := rules.next_rest(float(nr.x) + 100.0)
+						var far: float = float(nr2.x) if not nr2.is_empty() else PAD_ZONE.x
+						var avg := maxf(60.0, (tx - start_x) / maxf(1.0, sim_time))
+						var need := (far - tx) / avg * rules.drive_rate
+						if sys.drive_min + need > TruckSystems.DRIVE_LIMIT_MIN - 20.0:
+							ap_stop_x = float(nr.x)
+				var vmax := 480.0 if hinge_x < PAD_ZONE.x - 2600.0 else 200.0
+				# Límite de velocidad (mirando 3 s por delante para frenar antes del cambio de tramo)
+				var lim := mini(rules.limit, MapDB.limit_at(map, tx + absf(v) * 3.0))
+				if not "--ignora-limites" in OS.get_cmdline_user_args():
+					vmax = minf(vmax, (lim - 2) * TruckSystems.PX_PER_KMH)
+				if ap_stop_x > 0.0:
+					var ds := ap_stop_x - tx
+					vmax = minf(vmax, maxf(30.0, ds * 0.22))
+					if ds < 40.0:
+						ap_state = "service"; ap_timer = 0.0
 				vmax = minf(vmax, obstacles.approach_limit(truck.chassis.global_position.x + 160.0))
+				# Montículo: como un conductor, llegar despacio y en marcha corta (con par), no lanzado en 8ª
+				for mx in obstacles.mounds:
+					if tx > mx - 1100.0 and trailer.frame.global_position.x < mx + 300.0:
+						vmax = minf(vmax, 50.0)
 				var sl := truck.susp_speed_limit()
 				if sl > 0.0:
-					vmax = minf(vmax, sl * PX_PER_M / 3.6 - 20.0)
-				if v > vmax + 60.0:
+					vmax = minf(vmax, sl * TruckSystems.PX_PER_KMH - 10.0)
+				if v > vmax + 12.0:
 					return [0.0, true, false]
 				return [1.0 if v < vmax else 0.0, false, false]
+		"service":
+			if absf(truck.speed()) > 4.0 and not handbrake:
+				return [0.0, true, false]
+			handbrake = true
+			var full := sys.fuel > sys.fuel_max * 0.98 and sys.adblue > TruckSystems.ADBLUE_MAX * 0.98
+			var on_pump := not rules.fuel_stop_at(truck.chassis.global_position.x).is_empty()
+			ap_refuel = on_pump and not full and _cash() > 2      # sin dinero se va con lo que lleve
+			var rest_needed := sys.drive_min > 0.0 and sys.drive_min > RouteRules.TACHO_WARN_MIN - 90.0
+			if ap_timer > 1.0 and not ap_refuel and not (rest_needed and rules.can_rest_at(truck.chassis.global_position.x)):
+				if test_log:
+					print("AUTOPILOT PARADA x=%.0f gasoil=%.0f tacografo=%.0f multas=%d" % [truck.chassis.global_position.x, sys.fuel, sys.drive_min, rules.fines_total])
+				handbrake = false
+				ap_stop_x = -1.0
+				ap_state = "drive"; ap_timer = 0.0
+			return [0.0, true, false]
 		"stop":
 			if absf(truck.speed()) < 10.0 and ap_timer > 0.5:
 				ap_state = "dump"; ap_timer = 0.0
@@ -882,7 +1139,9 @@ func _autopilot(delta: float) -> Array:
 			if ap_timer > 3.0:
 				ap_state = "done"
 				if test_log:
-					print("AUTOPILOT FIN t=%.1f entregadas=%d perdidas=%d bajos=%.0f%%" % [sim_time, delivered, lost, sys.dmg_chassis])
+					print("AUTOPILOT FIN t=%.1f entregadas=%d perdidas=%d bajos=%.0f%% motor=%.0f embrague=%.0f frenos=%.0f dif=%.0f gasoil=%.0f/%.0f multas=%d (%d) repostado=%.0fL tacografo=%.0f" % [sim_time, delivered, lost, sys.dmg_chassis, sys.dmg_engine, sys.dmg_clutch, sys.dmg_brakes, sys.dmg_diff, sys.fuel, sys.fuel_max, rules.fines_total, rules.fines.size(), rules.fuel_litres, sys.drive_min])
+					for f in rules.fines:
+						print("  MULTA ", f.amount, " ", f.reason)
 					get_tree().quit()
 			return [0.0, true, false]
 	return [0.0, true, false]
@@ -906,6 +1165,14 @@ func _setup_job() -> void:
 		if a.begins_with("--truck=") and spec.is_empty():
 			spec = TruckDB.get_spec(a.substr(8))
 	var length: float = map.get("length", 10200.0)
+	# Ruta procedimental: cada encargo trae su semilla (la misma semilla = la misma ruta)
+	var seed_v := int(job.get("seed", MapDB.seed_for(map)))
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--seed="):
+			seed_v = int(a.substr(7))
+	MapDB.build_layout(map, seed_v)
+	WorldArt.route_seed = seed_v
+	WorldArt.obstacle_xs = [] if flat_test else MapDB.mounds(map) + MapDB.bridges(map)
 	WORLD_X = Vector2(-900, length)
 	PAD_ZONE = Vector2(length - 1950.0, length - 1250.0)
 	WorldArt.set_theme(map.get("theme", "mixed"), map.get("surface", "tierra"))
@@ -917,8 +1184,8 @@ func _setup_job() -> void:
 			WorldArt.DESERT_A = -1.0e6
 			WorldArt.DESERT_B = -1.0e6 + 700.0
 		_:
-			WorldArt.DESERT_A = 4300.0
-			WorldArt.DESERT_B = 5000.0
+			WorldArt.DESERT_A = snappedf(length * 0.45, 100.0)
+			WorldArt.DESERT_B = WorldArt.DESERT_A + 700.0
 
 ## Neumáticos del camión: de la partida, o en pruebas el recomendado del mapa (o --tyre=, --cadenas).
 func _setup_tyres(args: PackedStringArray) -> void:
@@ -978,7 +1245,7 @@ func _close_job(abandoned: bool) -> void:
 	var res := {
 		"delivered": delivered, "lost": lost, "total": int(job.crates), "seconds": job_time,
 		"damage": _job_damage(), "km": (truck.chassis.global_position.x - start_x) / PX_PER_M / 1000.0 * 10.0,
-		"abandoned": abandoned,
+		"abandoned": abandoned, "trip": rules.trip_summary(),
 	}
 	var out := Game.finish_job(res)
 	if abandoned:

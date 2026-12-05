@@ -30,8 +30,6 @@ const ACTIONS := [
 	["susp_preset", "Suspensión baja / normal / alta", [KEY_I]],
 	["lights", "Luces: posición → cruce → apagar", [KEY_O]],
 	["high_beam", "Luces largas", [KEY_B]],
-	["ind_left", "Intermitente izquierdo", [KEY_COMMA]],
-	["ind_right", "Intermitente derecho", [KEY_PERIOD]],
 	["hazards", "Luces de emergencia", [KEY_X]],
 	["beacon", "Rotativo", [KEY_7]],
 	["horn", "Claxon (mantener)", [KEY_Y]],
@@ -40,10 +38,12 @@ const ACTIONS := [
 	["hitch", "Enganchar / soltar remolque", [KEY_H]],
 	["load", "Cargar cajas", [KEY_L]],
 	["dump", "Bascular (mantener)", [KEY_E]],
-	["refuel", "Repostar / reparar (gasolinera)", [KEY_F]],
+	["refuel", "Repostar (mantener, en la gasolinera)", [KEY_F]],
+	["repair", "Reparar (en la gasolinera)", [KEY_1]],
 	["flip", "Enderezar camión", [KEY_T]],
 	["reset", "Reiniciar", [KEY_R]],
 	["legend", "Mostrar / ocultar leyenda", [KEY_F1]],
+	["music_next", "Música: siguiente tema", [KEY_F2]],
 	["menu", "Menú de opciones", [KEY_ESCAPE]],
 ]
 
@@ -53,9 +53,9 @@ const GROUPS := [
 	["CAMBIO Y TRACCIÓN", ["shift_up", "shift_down", "neutral", "toggle_auto", "toggle_awd", "diff_lock", "toggle_range", "chains"]],
 	["CRUCERO", ["cruise", "cruise_up", "cruise_down", "limiter"]],
 	["SUSPENSIÓN NEUMÁTICA", ["susp_up", "susp_down", "susp_preset"]],
-	["LUCES Y ACCESORIOS", ["lights", "high_beam", "ind_left", "ind_right", "hazards", "beacon", "horn", "air_horn", "wipers"]],
-	["REMOLQUE Y CARGA", ["hitch", "load", "dump", "refuel"]],
-	["OTROS", ["flip", "reset", "legend", "menu"]],
+	["LUCES Y ACCESORIOS", ["lights", "high_beam", "hazards", "beacon", "horn", "air_horn", "wipers"]],
+	["REMOLQUE Y CARGA", ["hitch", "load", "dump", "refuel", "repair"]],
+	["OTROS", ["flip", "reset", "legend", "music_next", "menu"]],
 ]
 
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
@@ -77,7 +77,6 @@ static var vol_engine := 0.85
 static var vol_sfx := 0.8
 static var vol_ambient := 0.7
 static var vol_music := 0.5
-static var engine_recorded := true       # true = motor grabado (Higgsfield), false = sintetizado
 # Juego
 static var default_auto := true          # caja automática al empezar
 static var difficulty := 1               # 0 relajado, 1 normal, 2 realista (consumo y daños)
@@ -177,7 +176,6 @@ static func load_all() -> void:
 		vol_sfx = cfg.get_value("audio", "efectos", vol_sfx)
 		vol_ambient = cfg.get_value("audio", "ambiente", vol_ambient)
 		vol_music = cfg.get_value("audio", "musica", vol_music)
-		engine_recorded = cfg.get_value("audio", "motor_grabado", engine_recorded)
 		default_auto = cfg.get_value("juego", "caja_auto", default_auto)
 		difficulty = cfg.get_value("juego", "dificultad", difficulty)
 	if cfg.get_value("video", "auto_resolucion_v2", false) != true:
@@ -206,7 +204,6 @@ static func save() -> void:
 	cfg.set_value("audio", "efectos", vol_sfx)
 	cfg.set_value("audio", "ambiente", vol_ambient)
 	cfg.set_value("audio", "musica", vol_music)
-	cfg.set_value("audio", "motor_grabado", engine_recorded)
 	cfg.set_value("juego", "caja_auto", default_auto)
 	cfg.set_value("juego", "dificultad", difficulty)
 	cfg.save(PATH)
