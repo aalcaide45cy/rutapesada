@@ -33,6 +33,7 @@ var rules: RouteRules                     # límites, radares, gasolineras, desc
 var route_bar: RouteBar
 var hud_root: Control
 var ap_refuel := false                    # el autopiloto mantiene la tecla del surtidor
+var ap_low_mound := false                 # la reductora la metió el autopiloto por un montículo
 var ap_stop_x := -1.0                     # el autopiloto va a parar en esta área (repostar / descansar)
 
 var truck: Truck
@@ -1066,8 +1067,9 @@ func _autopilot(delta: float) -> Array:
 				for mx0 in obstacles.mounds:
 					if truck.chassis.global_position.x > mx0 - 1100.0 and trailer.frame.global_position.x < mx0 + 400.0:
 						near_mound = true
-				if truck.low_range and not near_mound and absf(v) < 55.0 and absf(rad_to_deg(truck.chassis.rotation)) < 2.0 and truck.gear >= 4:
+				if truck.low_range and not near_mound and absf(v) < 55.0 and (ap_low_mound or (absf(rad_to_deg(truck.chassis.rotation)) < 2.0 and truck.gear >= 4)):
 					truck.toggle_range()
+					ap_low_mound = false
 				if not "--nosusp" in OS.get_cmdline_user_args():
 					truck.susp_target = obstacles.suggested_susp(truck.chassis.global_position.x + 160.0, trailer.frame.global_position.x - 140.0)
 				var tx := truck.chassis.global_position.x
@@ -1103,6 +1105,7 @@ func _autopilot(delta: float) -> Array:
 						# …y con la reductora puesta (se mete casi parado, antes de la subida)
 						if not truck.low_range and absf(v) < 58.0 and tx < mx - 300.0:
 							truck.toggle_range()
+							ap_low_mound = true
 				var sl := truck.susp_speed_limit()
 				if sl > 0.0:
 					vmax = minf(vmax, sl * TruckSystems.PX_PER_KMH - 10.0)
@@ -1115,7 +1118,7 @@ func _autopilot(delta: float) -> Array:
 			handbrake = true
 			var full := sys.fuel > sys.fuel_max * 0.98 and sys.adblue > TruckSystems.ADBLUE_MAX * 0.98
 			var on_pump := not rules.fuel_stop_at(truck.chassis.global_position.x).is_empty()
-			ap_refuel = on_pump and not full
+			ap_refuel = on_pump and not full and _cash() > 2      # sin dinero se va con lo que lleve
 			var rest_needed := sys.drive_min > 0.0 and sys.drive_min > RouteRules.TACHO_WARN_MIN - 90.0
 			if ap_timer > 1.0 and not ap_refuel and not (rest_needed and rules.can_rest_at(truck.chassis.global_position.x)):
 				if test_log:
