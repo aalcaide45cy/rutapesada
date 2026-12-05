@@ -10,10 +10,14 @@ signal engine_started
 signal engine_stopped
 
 const FUEL_MAX := 200.0
-const FUEL_GAME_MULT := 25.0
+const FUEL_GAME_MULT := 2.5
 const ADBLUE_MAX := 40.0
 const LIMITER_KMH := 90.0
-const PX_PER_KMH := 40.0 / 3.6        # 40 px = 1 m
+## Escala de velocidad: el mundo se ve "pequeño" (40 px = 1 m) y a la velocidad física real parecía
+## que se iba mucho más rápido. El velocímetro, el crucero, el limitador y las marchas cuentan el doble
+## (SPEED_SCALE): a 60 km/h en pantalla el camión recorre lo que antes eran 30.
+const SPEED_SCALE := 2.0
+const PX_PER_KMH := 40.0 / 3.6 / SPEED_SCALE
 const DRIVE_LIMIT_MIN := 270.0        # 4 h 30 min de conducción continua
 const BREAK_MIN := 45.0               # pausa obligatoria
 
@@ -236,7 +240,7 @@ func update(delta: float, throttle_in: float, brake_in: bool) -> float:
 
 	# Combustible y AdBlue
 	fuel_rate = (0.0012 + 0.011 * truck.engine_load * truck.rpm / 1800.0 + 0.0015 * truck.rpm / 1800.0) if running else 0.0
-	# El consumo mostrado es realista; el depósito baja x FUEL_GAME_MULT porque el mapa es corto
+	# El consumo mostrado es realista; el depósito baja algo más rápido (x FUEL_GAME_MULT) para que haya que repostar
 	fuel = maxf(0.0, fuel - fuel_rate * FUEL_GAME_MULT * fuel_mult * delta)
 	adblue = maxf(0.0, adblue - fuel_rate * FUEL_GAME_MULT * fuel_mult * 0.05 * delta)
 	consumption_l100 = lerpf(consumption_l100, (fuel_rate / maxf(kmh / 3600.0, 0.001) * 100.0) if kmh > 3.0 else 0.0, clampf(delta * 2.0, 0.0, 1.0))

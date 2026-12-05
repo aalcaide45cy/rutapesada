@@ -30,7 +30,7 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
 - Dinero, experiencia y niveles; penalización por cajas perdidas, retrasos o abandonar; extra por llegar a tiempo.
 - Cada camión tiene sus estadísticas reales de juego (potencia, par, marchas, peso, carga, suspensión,
   depósito, consumo, resistencia, tracción) que cambian cómo se conduce.
-- **Sonido del motor grabado** (capas por vueltas y carga) o sintetizado, a elegir en Opciones → Sonido.
+- **Sonido del motor sintetizado** de diésel de 6 cilindros en línea que sigue las vueltas, la carga y el turbo.
   Cada sonido va por su bus (Motor, Efectos, Ambiente, Música), así que cada control de volumen actúa solo sobre lo suyo.
 - **Música de fondo** en título, menús y conduciendo (carpeta `audio/music/`, ver `LEEME.txt`); F2 cambia de tema.
 - **Frenada realista**: ABS, la presión sube mientras mantienes el freno (un toque frena suave, mantener llega a ~0,6 g)

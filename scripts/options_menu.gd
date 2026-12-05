@@ -95,8 +95,6 @@ func _sound_tab() -> Control:
 	_row(g, "Efectos (aire, frenos, caja, claxon)", _slider(0, 1, 0.05, Settings.vol_sfx, func(v): Settings.vol_sfx = v))
 	_row(g, "Ambiente (lluvia, viento, rodadura)", _slider(0, 1, 0.05, Settings.vol_ambient, func(v): Settings.vol_ambient = v))
 	_row(g, "Música", _slider(0, 1, 0.05, Settings.vol_music, func(v): Settings.vol_music = v))
-	_row(g, "Sonido del motor", _options(["Sintetizado (sigue las vueltas)", "Bucles grabados (experimental)"], 1 if Settings.engine_recorded else 0,
-		func(i): Settings.engine_recorded = i == 1))
 	return _tab_root(g)
 
 func _controls_tab() -> Control:

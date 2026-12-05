@@ -7,9 +7,6 @@ const PRELOAD := [
 	"res://art/sky.jpg", "res://art/mtn.png", "res://art/hills.png", "res://art/forest.png",
 	"res://art/dsky.jpg", "res://art/soil.jpg", "res://art/road.png", "res://art/wheel.png",
 	"res://art/tframe.png", "res://art/bed.png", "res://art/crate.png",
-	"res://audio/engine/idle.ogg", "res://audio/engine/on_lo.ogg", "res://audio/engine/on_mid.ogg",
-	"res://audio/engine/on_hi.ogg", "res://audio/engine/off_lo.ogg", "res://audio/engine/off_mid.ogg",
-	"res://audio/engine/off_hi.ogg",
 ]
 const SHOWCASE := ["halcon_c620", "nordhal_g440", "castor_o420", "atlas_titan780", "kroner_s460", "iberus_k590"]
 

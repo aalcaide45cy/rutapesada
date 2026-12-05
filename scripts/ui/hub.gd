@@ -177,11 +177,11 @@ func _build_jobs() -> void:
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.custom_minimum_size = Vector2(320, 0)
 	maps.add_child(desc)
-	var facts: PackedStringArray = ["Recorrido %.1f km de juego" % (float(m.length) / 40.0 / 1000.0 * 10.0)]
+	var facts: PackedStringArray = ["Recorrido de unos %.0f km (cada encargo genera una ruta distinta)" % MapDB.route_km(m)]
 	if not m.mounds.is_empty():
-		facts.append("%d montículo(s)" % m.mounds.size())
+		facts.append("con montículos")
 	if not m.bridges.is_empty():
-		facts.append("%d puente(s) bajo(s)" % m.bridges.size())
+		facts.append("con puentes bajos")
 	facts.append("paga ×%.1f" % float(m.pay))
 	var fl := HudTheme.label(" · ".join(facts), 13, HudTheme.INK_FAINT)
 	fl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

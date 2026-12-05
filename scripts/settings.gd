@@ -76,7 +76,6 @@ static var vol_engine := 0.85
 static var vol_sfx := 0.8
 static var vol_ambient := 0.7
 static var vol_music := 0.5
-static var engine_recorded := false      # false = sintetizado (por defecto: sigue las rpm sin bucles); true = bucles grabados (experimental)
 # Juego
 static var default_auto := true          # caja automática al empezar
 static var difficulty := 1               # 0 relajado, 1 normal, 2 realista (consumo y daños)
@@ -176,8 +175,6 @@ static func load_all() -> void:
 		vol_sfx = cfg.get_value("audio", "efectos", vol_sfx)
 		vol_ambient = cfg.get_value("audio", "ambiente", vol_ambient)
 		vol_music = cfg.get_value("audio", "musica", vol_music)
-		# Clave nueva: los bucles grabados (que traían aceleraciones dentro) ya no son lo predeterminado
-		engine_recorded = cfg.get_value("audio", "motor_grabado_v2", engine_recorded)
 		default_auto = cfg.get_value("juego", "caja_auto", default_auto)
 		difficulty = cfg.get_value("juego", "dificultad", difficulty)
 	if cfg.get_value("video", "auto_resolucion_v2", false) != true:
@@ -206,7 +203,6 @@ static func save() -> void:
 	cfg.set_value("audio", "efectos", vol_sfx)
 	cfg.set_value("audio", "ambiente", vol_ambient)
 	cfg.set_value("audio", "musica", vol_music)
-	cfg.set_value("audio", "motor_grabado_v2", engine_recorded)
 	cfg.set_value("juego", "caja_auto", default_auto)
 	cfg.set_value("juego", "dificultad", difficulty)
 	cfg.save(PATH)

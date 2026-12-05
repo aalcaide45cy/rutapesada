@@ -31,6 +31,8 @@ const BARREL := Rect2i(1246, 344, 89, 128)
 # ---- Desierto (segundo paisaje, a partir de DESERT_A con fundido hasta DESERT_B)
 static var DESERT_A := 4300.0
 static var DESERT_B := 5000.0
+static var route_seed := 74123        # semilla de la ruta (decorado procedimental)
+static var obstacle_xs: Array = []     # centros de montículos y puentes (sin edificios encima)
 # cacti.png
 const CACTI_TALL := [Rect2i(13, 4, 212, 618), Rect2i(302, 160, 120, 461), Rect2i(450, 312, 179, 309)]
 const CACTI_LOW := [Rect2i(662, 481, 140, 140), Rect2i(846, 400, 224, 221), Rect2i(1111, 277, 221, 344)]
@@ -249,8 +251,18 @@ static func _parallax(main: Node2D, t: Texture2D, k: float, scroll: Vector2, top
 # ---------------------------------------------------------------- terreno
 ## pts = polígono de relleno del suelo, top = línea de superficie.
 static func dress_terrain(ground: Node2D, pts: PackedVector2Array, top: PackedVector2Array) -> void:
+	# Relleno por franjas verticales (un polígono cóncavo de miles de puntos tarda en triangularse)
 	var soil := Polygon2D.new()
-	soil.polygon = pts
+	var sv := PackedVector2Array()
+	var sp: Array = []
+	for p in top:
+		var j := sv.size()
+		sv.append(p)
+		sv.append(Vector2(p.x, 2200.0))
+		if j >= 2:
+			sp.append(PackedInt32Array([j - 2, j, j + 1, j - 1]))
+	soil.polygon = sv
+	soil.polygons = sp
 	soil.texture = tex("soil.jpg")
 	soil.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	soil.texture_filter = FILTER
@@ -328,7 +340,7 @@ static func _road(ground: Node2D, pts: PackedVector2Array, t: Texture2D, width: 
 ## Árboles, arbustos y rocas a lo largo del recorrido. `height_at` = Callable(x) -> y.
 static func scatter_props(main: Node2D, height_at: Callable, from_x: float, to_x: float, avoid: Array) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 74123
+	rng.seed = route_seed
 	var pines := tex("pines.png")
 	var props := tex("props.png")
 	var x := from_x
@@ -462,32 +474,51 @@ static func decorate_route(main: Node2D, height_at: Callable, load_zone: Vector2
 	var r := building(main, tex("barn.png" if desert_k(fuel_zone.y + 420.0) < 0.5 else "adobe.png"), fuel_zone.y + 420.0, 300.0 if desert_k(fuel_zone.y + 420.0) < 0.5 else 200.0, height_at)
 	used.append(Vector2(r.position.x - 40, r.end.x + 40))
 	prop(main, junk, HAY, Vector2(r.end.x + 70, height_at.call(r.end.x + 70) + 4), 48.0, -5)
-	var hx := _flattest(height_at, 2600.0, 4000.0, 480.0)
-	r = building(main, tex("house.png" if desert_k(hx) < 0.5 else "adobe.png"), hx, 230.0 if desert_k(hx) < 0.5 else 200.0, height_at)
-	used.append(Vector2(r.position.x - 40, r.end.x + 40))
-	# Desierto: casa de adobe, molino con depósito y cabaña minera
-	hx = _flattest(height_at, 5300.0, 6200.0, 480.0)
-	r = building(main, tex("adobe.png" if desert_k(hx) > 0.5 else "house.png"), hx, 200.0 if desert_k(hx) > 0.5 else 230.0, height_at)
-	used.append(Vector2(r.position.x - 40, r.end.x + 40))
-	hx = _flattest(height_at, 6700.0, 7600.0, 440.0)
-	r = building(main, tex("windmill.png"), hx, 240.0, height_at)
-	used.append(Vector2(r.position.x - 40, r.end.x + 40))
+	# A lo largo de la ruta (procedimental, con la semilla de la ruta): casas, granjas, molinos,
+	# cabañas y formaciones de roca en los rellanos, lejos de los obstáculos.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = route_seed + 911
+	for ox in obstacle_xs:
+		used.append(Vector2(ox - 700.0, ox + 700.0))
+	var rocks := tex("drocks.png")
+	var rtint := Color(0.88, 0.85, 0.83)
+	var bx := fuel_zone.y + 1400.0
+	while bx < pad_zone.x - 1500.0:
+		bx += rng.randf_range(2200.0, 5200.0)
+		var hx := _flattest(height_at, bx, bx + 1200.0, 480.0)
+		var clash := false
+		for u in used:
+			if hx + 260.0 > u.x and hx - 260.0 < u.y:
+				clash = true
+		if clash or hx > pad_zone.x - 900.0:
+			continue
+		var desert := desert_k(hx) > 0.5
+		var roll := rng.randf()
+		if desert and roll < 0.35:
+			var choice: Array = [[ROCK_HOODOO, 330.0], [ROCK_BOULDERS, 190.0], [ROCK_OUTCROP, 250.0], [ROCK_ARCH, 300.0]][rng.randi() % 4]
+			var rreg: Rect2i = choice[0]
+			var rs := prop(main, rocks, rreg, Vector2(hx, height_at.call(hx) + 14), choice[1], -9, rng.randf() < 0.5, rtint)
+			used.append(Vector2(rs.position.x - 20, rs.position.x + rreg.size.x * absf(rs.scale.x) + 20))
+			continue
+		var t_name: String
+		var bh: float
+		if desert:
+			t_name = ["adobe.png", "adobe.png", "windmill.png", "shack.png"][rng.randi() % 4]
+			bh = {"adobe.png": 200.0, "windmill.png": 240.0, "shack.png": 220.0}[t_name]
+		else:
+			t_name = ["house.png", "house.png", "barn.png", "windmill.png", "shack.png"][rng.randi() % 5]
+			bh = {"house.png": 230.0, "barn.png": 300.0, "windmill.png": 240.0, "shack.png": 220.0}[t_name]
+		r = building(main, tex(t_name), hx, bh, height_at)
+		used.append(Vector2(r.position.x - 40, r.end.x + 40))
+		if t_name == "barn.png":
+			prop(main, junk, HAY, Vector2(r.end.x + 70, height_at.call(r.end.x + 70) + 4), 48.0, -5)
 	r = building(main, tex("shack.png"), pad_zone.y + 600.0, 220.0, height_at)
 	used.append(Vector2(r.position.x - 40, r.end.x + 40))
 	var dprops := tex("dprops.png")
 	prop(main, dprops, D_FENCE, Vector2(r.end.x + 90, height_at.call(r.end.x + 90) + 6), 52.0, -5)
-
-	# Formaciones de roca: el arco marca la entrada al cañón; el resto, al fondo del arcén
-	var rocks := tex("drocks.png")
-	var rtint := Color(0.88, 0.85, 0.83)
-	for d in [[DESERT_A + 380.0, ROCK_ARCH, 300.0], [5900.0, ROCK_HOODOO, 330.0], [6450.0, ROCK_BOULDERS, 190.0],
-			[7750.0, ROCK_OUTCROP, 250.0], [pad_zone.y + 1000.0, ROCK_HOODOO, 280.0]]:
-		var rx: float = d[0]
-		if desert_k(rx) < 0.5 or rx > world_x.y - 100.0:
-			continue
-		var rreg: Rect2i = d[1]
-		var rs := prop(main, rocks, rreg, Vector2(rx, height_at.call(rx) + 14), d[2], -9, false, rtint)
-		used.append(Vector2(rs.position.x - 20, rs.position.x + rreg.size.x * rs.scale.x + 20))
+	if DESERT_A > world_x.x and DESERT_A < world_x.y:
+		var ra := prop(main, rocks, ROCK_ARCH, Vector2(DESERT_A + 380.0, height_at.call(DESERT_A + 380.0) + 14), 300.0, -9, false, rtint)
+		used.append(Vector2(ra.position.x - 20, ra.position.x + ROCK_ARCH.size.x * ra.scale.x + 20))
 	# Cartel de rancho a la entrada del desierto
 	var dsigns := tex("dsigns.png")
 	var rx2 := DESERT_A + 760.0
@@ -531,18 +562,38 @@ static func decorate_route(main: Node2D, height_at: Callable, load_zone: Vector2
 		prev = tops
 		x += 560.0
 
-	# Señales de tráfico
+	# Señales de tráfico: "pendiente peligrosa" antes de cada subida fuerte y otras sueltas
 	var sign_h := 115.0
-	for d in [[1250.0, SIGN_STEEP], [3350.0, SIGN_CURVE], [6400.0, SIGN_CHEVRON], [fuel_zone.x - 120.0, SIGN_FUEL]]:
-		var sx: float = d[0]
-		var reg: Rect2i = d[1]
-		prop(main, signs, reg, Vector2(sx, height_at.call(sx) + 6), sign_h * reg.size.y / 526.0, -2)
-	for d in [[4980.0, DSIGN_GRADE], [5700.0, DSIGN_COW], [7200.0, DSIGN_ROCKFALL]]:
-		var sx2: float = d[0]
-		var reg5: Rect2i = d[1]
-		prop(main, dsigns, reg5, Vector2(sx2, height_at.call(sx2) + 6), sign_h * 581.0 / 526.0, -2)
+	prop(main, signs, SIGN_FUEL, Vector2(fuel_zone.x - 120.0, height_at.call(fuel_zone.x - 120.0) + 6), sign_h * SIGN_FUEL.size.y / 526.0, -2)
+	var last_steep := -1.0e9
+	var last_misc := 0.0
+	var sx := fuel_zone.y + 500.0
+	while sx < pad_zone.x - 800.0:
+		var near_obst := false
+		for ox in obstacle_xs:
+			if absf(sx - ox) < 900.0:
+				near_obst = true
+		if not near_obst:
+			var climb: float = (height_at.call(sx) - height_at.call(sx + 700.0)) / 700.0
+			var dsr := desert_k(sx) > 0.5
+			if climb > 0.06 and sx - last_steep > 3500.0:
+				if dsr:
+					prop(main, dsigns, DSIGN_GRADE, Vector2(sx, height_at.call(sx) + 6), sign_h * 581.0 / 526.0, -2)
+				else:
+					prop(main, signs, SIGN_STEEP, Vector2(sx, height_at.call(sx) + 6), sign_h * SIGN_STEEP.size.y / 526.0, -2)
+				last_steep = sx
+				last_misc = sx
+			elif sx - last_misc > rng.randf_range(5000.0, 9000.0):
+				if dsr:
+					var dreg: Rect2i = [DSIGN_COW, DSIGN_ROCKFALL][rng.randi() % 2]
+					prop(main, dsigns, dreg, Vector2(sx, height_at.call(sx) + 6), sign_h * 581.0 / 526.0, -2)
+				else:
+					var reg: Rect2i = [SIGN_CURVE, SIGN_CHEVRON][rng.randi() % 2]
+					prop(main, signs, reg, Vector2(sx, height_at.call(sx) + 6), sign_h * reg.size.y / 526.0, -2)
+				last_misc = sx
+		sx += 200.0
 	var dx := 1500.0
-	while dx < 7800.0:
+	while dx < pad_zone.x - 400.0:
 		prop(main, signs, SIGN_DELINEATOR, Vector2(dx, height_at.call(dx) + 6), 58.0, -2)
 		dx += 900.0
 

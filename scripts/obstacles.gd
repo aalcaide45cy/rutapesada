@@ -103,6 +103,17 @@ func _build_bridge(cx: float) -> void:
 	var deck_h := 46.0
 	var deck := Util.add_box(body, Vector2(BRIDGE_W, deck_h), Vector2(cx, gy - BRIDGE_CLEAR - deck_h * 0.5), Color(0.55, 0.55, 0.57), false)
 	deck.name = "Deck"
+	# Colisión real del tablero con los cantos inferiores achaflanados: si la cabina lo toca, el canto la
+	# empuja hacia abajo (comprime la suspensión y roza) en vez de clavarla y levantarle el morro.
+	deck.disabled = true
+	var top_y := gy - BRIDGE_CLEAR - deck_h
+	var bot_y := gy - BRIDGE_CLEAR
+	var hw := BRIDGE_W * 0.5
+	var dcol := CollisionPolygon2D.new()
+	dcol.polygon = PackedVector2Array([Vector2(cx - hw, top_y), Vector2(cx + hw, top_y), Vector2(cx + hw, bot_y - 12.0),
+		Vector2(cx + hw - 16.0, bot_y), Vector2(cx - hw + 16.0, bot_y), Vector2(cx - hw, bot_y - 12.0)])
+	body.add_child(dcol)
+	body.physics_material_override = Util.material(0.15)
 	# Tablero, pretil y pilares (los pilares quedan detrás de la carretera, sin colisión)
 	var concrete := Color(0.62, 0.61, 0.6)
 	Util.add_poly(body, Util.rect_points(Vector2(BRIDGE_W, deck_h), Vector2(cx, gy - BRIDGE_CLEAR - deck_h * 0.5)), concrete, 3)

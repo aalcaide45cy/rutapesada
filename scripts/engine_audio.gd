@@ -94,8 +94,6 @@ var air_horn := false
 var rain := 0.0
 var warning := false
 var volume := 0.8
-## Parte de combustión sintetizada (1 = todo sintetizado; con motor grabado se deja un poco de pulso)
-var engine_gain := 1.0
 
 # ---- Estado interno
 var _rpm_prev := 0.0
@@ -157,7 +155,7 @@ var _rng := RandomNumberGenerator.new()
 const CYL_GAIN := [1.0, 0.9, 0.97, 0.86, 1.05, 0.93]
 
 func _init() -> void:
-	_out_lp.lowpass(6500.0, 0.6)
+	_out_lp.lowpass(4200.0, 0.6)
 	_dc.highpass(28.0, 0.7)
 	_fx_lp.lowpass(7500.0, 0.6)
 	_fx_dc.highpass(28.0, 0.7)
@@ -212,14 +210,16 @@ func click() -> void:
 
 func _update_filters(r: float, ld: float) -> void:
 	var pull := maxf(ld, 0.0)
-	_exhaust.bandpass(48.0 + r * 0.028, 2.2)                 # retumbe grave del tubo de escape
-	_pipe.bandpass(140.0 + r * 0.08, 1.4)                    # segundo modo del tubo
-	_growl.bandpass(260.0 + r * 0.12, 1.8)                   # gruñido medio (se oye en altavoces pequeños)
-	_muffler.lowpass(260.0 + r * 0.16 + pull * 220.0, 0.9)   # silencioso: se abre con la carga
-	_block.bandpass(620.0 + r * 0.1, 2.2)                    # bloque y culata
-	_clatter.bandpass(2300.0 + r * 0.35, 3.0)                # "tac" de los inyectores
-	_roar.lowpass(380.0 + r * 0.25 + pull * 300.0, 0.7)      # caudal de gases (ronquido)
-	_intake.bandpass(900.0 + r * 0.5, 1.0)                   # admisión
+	# Diésel grande: las resonancias del escape y del bloque son casi FIJAS (lo que cambia con las
+	# vueltas es el ritmo de los golpes). Si los filtros "suben" con las rpm suena a moto acelerando.
+	_exhaust.bandpass(42.0 + r * 0.012, 1.4)                 # retumbe grave del tubo de escape
+	_pipe.bandpass(105.0 + r * 0.02, 1.1)                    # "chug" del tubo (se oye en altavoces pequeños)
+	_growl.bandpass(190.0 + r * 0.02, 0.8)                   # cuerpo del escape, ancho y ruidoso
+	_muffler.lowpass(150.0 + r * 0.05 + pull * 140.0, 0.8)   # silencioso: se abre algo con la carga
+	_block.bandpass(430.0, 1.2)                              # bloque y culata (fijo)
+	_clatter.bandpass(1500.0 + r * 0.1, 1.6)                 # golpeteo de combustión del diésel
+	_roar.lowpass(260.0 + r * 0.08 + pull * 220.0, 0.7)      # caudal de gases (ronquido)
+	_intake.bandpass(750.0 + r * 0.12, 0.8)                  # admisión
 	_jake.bandpass(180.0 + r * 0.12, 1.4)                    # freno de escape (contrapresión)
 	_turbo_bp.bandpass(1800.0 + _boost_s * 2200.0, 2.5)      # soplido del turbo
 	_road.lowpass(140.0 + speed_kmh * 3.0, 0.8)              # rodadura
@@ -293,21 +293,24 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 				_env = CYL_GAIN[_cyl] * (0.92 + _rng.randf() * 0.16) * maxf(strength, 0.12)
 				_tick = (1.0 - pull * 0.55) * (1.0 if running else 0.25) * (1.2 if r < 800.0 else 1.0)
 			# Pulso de presión: subida rápida, caída exponencial (más larga con carga)
-			var exc := _env * (0.75 + 0.25 * noise)
-			_env *= 0.9965 - pull * 0.0012
+			# Pulso ancho y blando (cilindrada grande, escape largo con silencioso)
+			var exc := _env * (0.8 + 0.2 * noise)
+			_env *= 0.9978 - pull * 0.0008
 			_flow = lerpf(_flow, _env, 0.004)
-			var ex := _exhaust.process(exc) * (1.6 + 1.0 * pull)
-			ex += _pipe.process(exc) * (1.7 + 1.5 * pull)
-			var e := _muffler.process(ex)
-			e += _growl.process(exc) * (0.45 + 1.3 * pull)
-			e += _block.process(exc) * (0.9 + 0.5 * pull)
-			e += _clatter.process(_tick * noise) * 0.55
-			_tick *= 0.93
-			e += _roar.process(noise * _flow) * (0.4 + 2.6 * pull)
-			e += _intake.process(noise) * (0.006 + 0.03 * pull) * clampf(r / 1500.0, 0.3, 1.4)
+			var ex := _exhaust.process(exc) * (2.2 + 1.2 * pull)
+			ex += _pipe.process(exc) * (2.0 + 1.4 * pull)
+			var e := _muffler.process(ex) * 1.3
+			e += sin(_phase * TAU) * _env * (0.12 + 0.1 * pull)        # fundamental del encendido
+			# Medios ruidosos (no tonales): el soplido del escape y el bloque
+			e += _growl.process(noise * _env) * (0.5 + 1.0 * pull)
+			e += _block.process(noise * _env) * (0.18 + 0.18 * pull)
+			e += _clatter.process(_tick * noise) * 0.32
+			_tick *= 0.9
+			e += _roar.process(noise * _flow) * (0.5 + 2.2 * pull)
+			e += _intake.process(noise) * (0.004 + 0.018 * pull) * clampf(r / 1500.0, 0.3, 1.4)
 			if exhaust_brake and drag > 0.05:
 				e += _jake.process(noise * (0.35 + _env * 2.5)) * drag * 1.6
-			s += e * engine_gain
+			s += e * 0.8
 		# Compresor de aire: un golpecito por vuelta mientras carga
 		if _comp_env > 0.001:
 			fx += _comp_bp.process(_comp_env * noise * 0.2) * 1.5

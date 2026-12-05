@@ -28,7 +28,6 @@ var chains_owned := false
 var chains_on := false
 var surface := "asfalto"
 var job_time := 0.0
-var engine_samples: EngineSamples
 var pause_menu: CanvasLayer
 
 var truck: Truck
@@ -57,6 +56,8 @@ var audio: EngineAudio
 var handbrake := true                     # el camión empieza aparcado
 var menu: OptionsMenu
 var msg: Label
+var guide: RichTextLabel           # "qué hacer ahora" con la tecla, siempre visible arriba
+var guide_panel: PanelContainer
 var msg_time := 0.0
 var start_x := 0.0
 var stuck_time := 0.0
@@ -99,7 +100,7 @@ func _ready() -> void:
 	if flat_test:
 		obstacles.build(self, [], [])      # pista de pruebas sin obstáculos
 	else:
-		obstacles.build(self, map.get("mounds", [1060.0]), map.get("bridges", [8040.0]))
+		obstacles.build(self, MapDB.mounds(map), MapDB.bridges(map))
 	lights = TruckLights.new()
 	lights.build(truck.chassis, trailer.frame, _light_pos)
 	if not spec.is_empty():
@@ -254,7 +255,7 @@ func _build_terrain() -> void:
 	var x := WORLD_X.x
 	while x <= WORLD_X.y:
 		pts.append(Vector2(x, height_at(x)))
-		x += 25.0
+		x += MapDB.STEP
 	var top := pts.duplicate()
 	pts.append(Vector2(WORLD_X.y, 2200))
 	pts.append(Vector2(WORLD_X.x, 2200))
@@ -264,22 +265,32 @@ func _build_terrain() -> void:
 	ground.collision_mask = 0
 	ground.physics_material_override = Util.material(1.4)
 	add_child(ground)
-	var col := CollisionPolygon2D.new()
-	col.polygon = pts
-	ground.add_child(col)
+	# Colisión por trozos (rutas muy largas: un solo polígono de miles de puntos tarda en partirse)
+	var i0 := 0
+	while i0 < top.size() - 1:
+		var i1 := mini(top.size() - 1, i0 + 60)
+		var chunk := top.slice(i0, i1 + 1)
+		chunk.append(Vector2(top[i1].x, 2200))
+		chunk.append(Vector2(top[i0].x, 2200))
+		var col := CollisionPolygon2D.new()
+		col.polygon = chunk
+		ground.add_child(col)
+		i0 = i1
 	WorldArt.dress_terrain(ground, pts, top)
 	# Muros en los extremos
 	Util.add_box(ground, Vector2(60, 1600), Vector2(WORLD_X.x + 30, GROUND_Y - 600), Color(0.3, 0.25, 0.2))
 	Util.add_box(ground, Vector2(60, 1600), Vector2(WORLD_X.y - 30, GROUND_Y - 600), Color(0.3, 0.25, 0.2))
-	# Postes con distancia cada 20 m
+	# Hitos de distancia cada 100 m (en las mismas unidades que el cuentakilómetros) hasta la descarga
+	var km_px := TruckSystems.PX_PER_KMH * 3600.0
 	var m := 0
 	x = 0.0
-	while x < WORLD_X.y - 200:
+	while x < PAD_ZONE.x - 200.0:
 		var gy := height_at(x)
 		WorldArt.marker(self, Vector2(x, gy))
-		_label(str(m) + " m", Vector2(x - 20, gy - 95), 16, Color(1, 1, 1), -2)
-		x += 20.0 * PX_PER_M
-		m += 20
+		var left := (PAD_ZONE.x - x) / km_px
+		_label("%.1f km\n→ %.1f" % [m / 1000.0, left], Vector2(x - 20, gy - 112), 15, Color(1, 1, 1), -2)
+		x += 0.1 * km_px
+		m += 100
 	# Granja, casas, postes, señales y, fuera de todo eso, árboles, arbustos y rocas
 	var used := WorldArt.decorate_route(self, height_at, LOAD_ZONE, FUEL_ZONE, PAD_ZONE, WORLD_X)
 	used.append_array([Vector2(LOAD_ZONE.x - 480, FUEL_ZONE.y + 140), Vector2(PAD_ZONE.x - 300, PAD_ZONE.y + 160)])
@@ -574,6 +585,7 @@ func _physics_process(delta: float) -> void:
 		var cap := Tyres.CHAINS_KMH * TruckSystems.PX_PER_KMH
 		truck.speed_cap = cap if truck.speed_cap <= 0.0 else minf(truck.speed_cap, cap)
 	truck.train_mass = _train_mass()
+	truck.brake_wheels = truck.wheels.size() + (trailer.wheels.size() if is_instance_valid(hitch_joint) else 0)
 	truck.drive(throttle, brake, sys.fuel > 0.0, delta)
 	_update_coupling(delta)
 	# Agarre de cada rueda según el firme que pisa, el neumático montado, las cadenas y el agua
@@ -587,7 +599,12 @@ func _physics_process(delta: float) -> void:
 	truck.roll_res = Tyres.roll(surface, tyre)
 	# Remolque: frena con el camión; si está suelto, su freno de emergencia queda echado
 	if is_instance_valid(hitch_joint):
-		trailer.apply_brake(clampf(truck.air_min() / Truck.AIR_WARN, 0.25, 1.0) if truck.braking else (1.0 if truck.spring_brake else 0.0), delta)
+		var tb := truck.brake_press
+		var tt := truck.brake_wheel_t
+		if truck.spring_brake:
+			tb = 1.0
+			tt = maxf(tt, Truck.BRAKE_T)
+		trailer.apply_brake(tb, delta, tt)
 	else:
 		trailer.apply_brake(1.0, delta)
 	if audio:
@@ -608,13 +625,6 @@ func _physics_process(delta: float) -> void:
 		audio.air_horn = sys.air_horn
 		audio.rain = env.rain
 		audio.volume = 1.0
-		var recorded := Settings.engine_recorded and engine_samples != null
-		audio.engine_gain = 0.0 if recorded else 1.0       # una sola fuente de motor (nunca las dos mezcladas)
-		if engine_samples:
-			engine_samples.rpm = truck.rpm
-			engine_samples.load_signal = truck.load_signal
-			engine_samples.running = truck.engine_running and recorded
-			engine_samples.volume = 1.0 if recorded else 0.0
 		audio.warning = (sys.contact or truck.engine_running) and (truck.air_min() < Truck.AIR_WARN or sys.oil_bar < 0.9 and truck.engine_running)
 	lights.update(sys, truck, is_instance_valid(hitch_joint), env.is_dark(), sim_time)
 	if wfx:
@@ -683,7 +693,17 @@ func _process(delta: float) -> void:
 		var tl := float(job.time_limit)
 		var tt := ("  ·  %s" % UiKit.time_text(maxf(0.0, tl - job_time))) if tl > 0.0 else ""
 		hud_vals["job"].text = ("%s %s t → DESCARGA%s" % [job.cargo, str(job.weight_t), tt]) if loaded_once else ("%s: carga en el pórtico de CARGA%s" % [job.cargo, tt])
-	hud_vals["dist"].text = "%d m" % int(dist)
+	hud_vals["dist"].text = "%.2f km" % (dist * PX_PER_M / TruckSystems.PX_PER_KMH / 3600.0)
+	if guide:
+		guide.text = _guide_text()
+		# Con la leyenda desplegada, la guía y los avisos se centran en el hueco que queda a su izquierda
+		var w := get_viewport().get_visible_rect().size.x
+		var free_w := w
+		if legend_panel.visible:
+			free_w = w - legend_panel.size.x - 28.0
+		for p in [guide_panel, msg_panel]:
+			var cx := minf(w * 0.5, free_w * 0.5)
+			p.position.x = maxf(8.0, cx - p.size.x * 0.5)
 	hud_vals["load"].text = "%d cajas" % n
 	hud_vals["deliv"].text = str(delivered)
 	hud_vals["lost"].text = str(lost)
@@ -698,6 +718,88 @@ func _process(delta: float) -> void:
 	if msg_time > 0.0:
 		msg_time -= delta
 		msg_panel.modulate.a = clampf(msg_time * 2.0, 0.0, 1.0)
+
+## Tecla de una acción como "chapa" para la guía.
+func _k(action: String) -> String:
+	return "[color=#ffb347][b][%s][/b][/color]" % Settings.keys_text(action)
+
+func _metres_text(px: float) -> String:
+	var m := absf(px) / (PX_PER_M / TruckSystems.SPEED_SCALE)
+	return ("%.1f km" % (m / 1000.0)) if m >= 1000.0 else ("%d m" % int(snappedf(m, 10.0)))
+
+## Siguiente paso para el jugador, según el estado del camión, el remolque y la carga.
+func _guide_text() -> String:
+	var head := "[color=#ff9420][b]AHORA:[/b][/color] "
+	var v := absf(truck.speed())
+	var x := truck.chassis.global_position.x
+	var bed_x := trailer.bed_center_global().x
+	var hitched := is_instance_valid(hitch_joint)
+	var in_bed := crates_in_bed()
+	var tilt := absf(trailer.bed_tilt_deg())
+	var carrying := in_bed > 0
+	var all_done := job_closed or (not job.is_empty() and loaded_once and in_bed == 0 and tilt < 5.0 and delivered + lost >= int(job.crates))
+	if all_done:
+		return head + "encargo terminado. Pulsa %s y vuelve a la base para cobrar" % _k("menu")
+	if sys.fuel <= 0.0:
+		return head + "sin gasóleo. Pulsa %s para reiniciar el encargo (en la gasolinera se reposta con %s)" % [_k("reset"), _k("refuel")]
+	if not truck.engine_running:
+		if truck.cranking:
+			return head + "arrancando…"
+		if not sys.contact:
+			return head + "pulsa %s para dar el contacto (y otra vez para arrancar el motor)" % _k("ignition")
+		return head + "pulsa %s otra vez para arrancar el motor" % _k("ignition")
+	if not hitched:
+		var d := truck.hitch_global().distance_to(trailer.hitch_global())
+		if coupling:
+			return head + "enganchando el remolque…"
+		if d < 70.0:
+			return head + "pulsa %s para enganchar el remolque" % _k("hitch")
+		return head + "recula hasta el remolque con %s (marcha atrás) y pulsa %s para engancharlo" % [_k("reverse"), _k("hitch")]
+	if truck.air_min() < Truck.AIR_SPRING:
+		return head + "espera a que carguen los calderines (%.1f de %.1f bar). Acelerando un poco en punto muerto cargan antes" % [truck.air_min(), Truck.AIR_SPRING]
+	if Settings.handbrake_toggle and handbrake:
+		return head + "quita el freno de mano con %s para poder moverte" % _k("handbrake")
+	var moving_needed := tilt <= 5.0 and not (_in_zone(bed_x, LOAD_ZONE) and not carrying and (job.is_empty() or not loaded_once)) and not (_in_zone(bed_x, PAD_ZONE) and carrying)
+	if moving_needed and truck.gear_name() == "N" and v < 20.0:
+		if truck.auto_gearbox:
+			return head + "mete la marcha: %s pasa a D (adelante) y %s a R (atrás); luego acelera con %s" % [_k("shift_up"), _k("shift_down"), _k("accelerate")]
+		return head + "mete 1ª con %s y acelera con %s" % [_k("shift_up"), _k("accelerate")]
+	# Descargando o con la caja levantada
+	if tilt > 5.0:
+		if carrying:
+			return head + "sigue manteniendo %s hasta que caigan todas las cajas" % _k("dump")
+		return head + "caja vacía: suéltala (%s) para que baje antes de circular" % _k("dump")
+	if _in_zone(x, FUEL_ZONE) and v < 20.0 and (sys.fuel < sys.fuel_max * 0.6 or sys.damage_total() > 5.0):
+		return head + "estás en la gasolinera: pulsa %s para repostar y reparar" % _k("refuel")
+	if not carrying and (job.is_empty() or not loaded_once):
+		if _in_zone(bed_x, LOAD_ZONE):
+			if v > 40.0:
+				return head + "para el camión bajo el pórtico de CARGA (%s)" % _k("brake")
+			return head + "pulsa %s para cargar el remolque" % _k("load")
+		var dl := bed_x - (LOAD_ZONE.x + LOAD_ZONE.y) * 0.5
+		return head + "vuelve al pórtico de CARGA: está a %s hacia %s" % [_metres_text(dl), "la izquierda" if dl > 0.0 else "la derecha"]
+	if not carrying and job.is_empty():
+		var dl2 := bed_x - (LOAD_ZONE.x + LOAD_ZONE.y) * 0.5
+		return head + "remolque vacío: vuelve a CARGA (%s a la izquierda) para otra tanda" % _metres_text(dl2)
+	# Con carga: hacia la descarga, avisando de los obstáculos
+	if _in_zone(bed_x, PAD_ZONE):
+		if v > 25.0:
+			return head + "para con el remolque dentro de la zona de DESCARGA (%s)" % _k("brake")
+		return head + "mantén %s para bascular y descargar en la zona" % _k("dump")
+	if bed_x > PAD_ZONE.y:
+		return head + "te has pasado la DESCARGA: recula %s con %s" % [_metres_text(bed_x - PAD_ZONE.y), _k("reverse")]
+	var tip := ""
+	for mx in obstacles.mounds:
+		var dm: float = mx - x
+		if dm > -300.0 and dm < 2400.0:
+			tip = "  ·  [color=#ffd24a]montículo a %s: sube la suspensión (mantén %s)[/color]" % [_metres_text(maxf(0.0, dm)), _k("susp_up")] if truck.susp_len < truck.susp_max - 4.0 else "  ·  montículo: pasa despacio"
+	for bx in obstacles.bridges:
+		var db: float = bx - x
+		if db > -200.0 and db < 2600.0:
+			tip = "  ·  [color=#ffd24a]puente bajo a %s: baja la suspensión (mantén %s)[/color]" % [_metres_text(maxf(0.0, db)), _k("susp_down")] if truck.susp_len > truck.susp_min + 1.0 else "  ·  puente bajo: suspensión baja OK, sigue despacio"
+	if tip == "" and sys.fuel < sys.fuel_max * 0.15:
+		tip = "  ·  [color=#ff6b5a]gasóleo en reserva[/color]"
+	return head + "lleva la carga a DESCARGA →  faltan %s%s" % [_metres_text(PAD_ZONE.x - bed_x), tip]
 
 func show_msg(t: String) -> void:
 	if msg:
@@ -753,6 +855,28 @@ func _build_hud() -> void:
 	vb.add_child(help)
 	hud_help = help
 
+	# Guía: qué hay que hacer ahora mismo y con qué tecla (sobre el cuadro de instrumentos)
+	guide_panel = PanelContainer.new()
+	guide_panel.add_theme_stylebox_override("panel", HudTheme.panel(10, 16.0, HudTheme.ACCENT))
+	guide_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	guide_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	guide_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	guide_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	guide_panel.offset_bottom = -(Dashboard.H + 14.0)
+	guide_panel.offset_top = guide_panel.offset_bottom
+	root.add_child(guide_panel)
+	guide = RichTextLabel.new()
+	guide.bbcode_enabled = true
+	guide.fit_content = true
+	guide.scroll_active = false
+	guide.autowrap_mode = TextServer.AUTOWRAP_OFF
+	guide.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	guide.add_theme_font_override("normal_font", HudTheme.FONT_SEMI)
+	guide.add_theme_font_override("bold_font", HudTheme.FONT_BOLD)
+	guide.add_theme_font_size_override("normal_font_size", 17)
+	guide.add_theme_font_size_override("bold_font_size", 17)
+	guide_panel.add_child(guide)
+
 	# Avisos (sobre el cuadro de instrumentos)
 	msg_panel = PanelContainer.new()
 	msg_panel.add_theme_stylebox_override("panel", HudTheme.panel(18, 18.0))
@@ -760,7 +884,7 @@ func _build_hud() -> void:
 	msg_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	msg_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	msg_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	msg_panel.offset_bottom = -(Dashboard.H + 22.0)
+	msg_panel.offset_bottom = -(Dashboard.H + 66.0)
 	msg_panel.modulate.a = 0.0
 	root.add_child(msg_panel)
 	msg = HudTheme.label("", 19, HudTheme.INK, HudTheme.FONT_SEMI)
@@ -828,9 +952,6 @@ func _build_hud() -> void:
 	_refresh_legend()
 	audio = EngineAudio.new()
 	add_child(audio)
-	if EngineSamples.available():
-		engine_samples = EngineSamples.new()
-		add_child(engine_samples)
 	truck.shifted.connect(func(_g): audio.gear_shift())
 	truck.air_purged.connect(func(): audio.air_hiss(0.5))
 	truck.brake_released.connect(audio.air_hiss)
@@ -867,8 +988,8 @@ func _toggle_legend() -> void:
 # ---------------------------------------------------------------- autopilot (demo / tests)
 func _autopilot(delta: float) -> Array:
 	ap_timer += delta
-	if test_log and sim_time > 300.0:
-		print("AUTOPILOT ATASCADO t=%.1f x=%.0f" % [sim_time, truck.chassis.global_position.x])
+	if test_log and sim_time > 300.0 + float(map.get("length", 10200.0)) / 60.0:
+		print("AUTOPILOT ATASCADO t=%.1f x=%.0f motor=%.0f embrague=%.0f frenos=%.0f dif=%.0f" % [sim_time, truck.chassis.global_position.x, sys.dmg_engine, sys.dmg_clutch, sys.dmg_brakes, sys.dmg_diff])
 		get_tree().quit()
 	match ap_state:
 		"load":
@@ -891,12 +1012,12 @@ func _autopilot(delta: float) -> Array:
 				truck.diff_lock = absf(v) < 300.0 and (surface == "barro" or (slipping and surface != "asfalto"))
 				if not "--nosusp" in OS.get_cmdline_user_args():
 					truck.susp_target = obstacles.suggested_susp(truck.chassis.global_position.x + 160.0, trailer.frame.global_position.x - 140.0)
-				var vmax := 520.0 if hinge_x < PAD_ZONE.x - 900.0 else 220.0
+				var vmax := 480.0 if hinge_x < PAD_ZONE.x - 2600.0 else 200.0
 				vmax = minf(vmax, obstacles.approach_limit(truck.chassis.global_position.x + 160.0))
 				var sl := truck.susp_speed_limit()
 				if sl > 0.0:
-					vmax = minf(vmax, sl * PX_PER_M / 3.6 - 20.0)
-				if v > vmax + 60.0:
+					vmax = minf(vmax, sl * TruckSystems.PX_PER_KMH - 10.0)
+				if v > vmax + 25.0:
 					return [0.0, true, false]
 				return [1.0 if v < vmax else 0.0, false, false]
 		"stop":
@@ -911,7 +1032,7 @@ func _autopilot(delta: float) -> Array:
 			if ap_timer > 3.0:
 				ap_state = "done"
 				if test_log:
-					print("AUTOPILOT FIN t=%.1f entregadas=%d perdidas=%d bajos=%.0f%%" % [sim_time, delivered, lost, sys.dmg_chassis])
+					print("AUTOPILOT FIN t=%.1f entregadas=%d perdidas=%d bajos=%.0f%% motor=%.0f embrague=%.0f frenos=%.0f dif=%.0f gasoil=%.0f/%.0f" % [sim_time, delivered, lost, sys.dmg_chassis, sys.dmg_engine, sys.dmg_clutch, sys.dmg_brakes, sys.dmg_diff, sys.fuel, sys.fuel_max])
 					get_tree().quit()
 			return [0.0, true, false]
 	return [0.0, true, false]
@@ -935,6 +1056,14 @@ func _setup_job() -> void:
 		if a.begins_with("--truck=") and spec.is_empty():
 			spec = TruckDB.get_spec(a.substr(8))
 	var length: float = map.get("length", 10200.0)
+	# Ruta procedimental: cada encargo trae su semilla (la misma semilla = la misma ruta)
+	var seed_v := int(job.get("seed", MapDB.seed_for(map)))
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--seed="):
+			seed_v = int(a.substr(7))
+	MapDB.build_layout(map, seed_v)
+	WorldArt.route_seed = seed_v
+	WorldArt.obstacle_xs = [] if flat_test else MapDB.mounds(map) + MapDB.bridges(map)
 	WORLD_X = Vector2(-900, length)
 	PAD_ZONE = Vector2(length - 1950.0, length - 1250.0)
 	WorldArt.set_theme(map.get("theme", "mixed"), map.get("surface", "tierra"))
@@ -946,8 +1075,8 @@ func _setup_job() -> void:
 			WorldArt.DESERT_A = -1.0e6
 			WorldArt.DESERT_B = -1.0e6 + 700.0
 		_:
-			WorldArt.DESERT_A = 4300.0
-			WorldArt.DESERT_B = 5000.0
+			WorldArt.DESERT_A = snappedf(length * 0.45, 100.0)
+			WorldArt.DESERT_B = WorldArt.DESERT_A + 700.0
 
 ## Neumáticos del camión: de la partida, o en pruebas el recomendado del mapa (o --tyre=, --cadenas).
 func _setup_tyres(args: PackedStringArray) -> void:
