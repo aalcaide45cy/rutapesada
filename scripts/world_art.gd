@@ -60,6 +60,9 @@ const POLE_INSULATORS := [Vector2(21, 10), Vector2(96, 4), Vector2(172, 10)]
 ## Paisaje del mapa: sustituye texturas del "bosque" por las de nieve, barro o asfalto
 ## (p. ej. {"road.png": "themes/snow_road.webp"}). Lo rellena main.gd según el mapa.
 static var OVERRIDES := {}
+const ROAD_SURFACE := {
+	"road.png": 0.375, "themes/asphalt_road.webp": 0.375, "themes/snow_road.webp": 0.345, "themes/mud_road.webp": 0.37,
+}
 ## Tinte de árboles, arbustos y piedras sueltas, y proporción de pinos (en nieve hay menos y
 ## más pálidos; el bosque nevado ya está en el fondo).
 static var PROP_TINT := Color.WHITE
@@ -287,9 +290,11 @@ static func dress_terrain(ground: Node2D, pts: PackedVector2Array, top: PackedVe
 			forest_pts.append(p)
 		if p.x >= DESERT_A:
 			desert_pts.append(p)
-	# En road.png la superficie está al 30% de la altura; en droad.png al 19%
-	_road(ground, forest_pts, tex("road.png"), 112.0, 0.30, true)
-	_road(ground, desert_pts, tex("droad.png"), 104.0, 0.19, false)
+	# Línea de apoyo de las ruedas en cada textura (fracción de su altura). Va un poco por debajo del
+	# borde superior del firme: en vista lateral la rueda pisa la calzada, no el borde de la hierba.
+	var road_tex: String = OVERRIDES.get("road.png", "road.png")
+	_road(ground, forest_pts, tex("road.png"), 112.0, ROAD_SURFACE.get(road_tex, 0.37), true)
+	_road(ground, desert_pts, tex("droad.png"), 104.0, 0.215, false)
 
 static func _road(ground: Node2D, pts: PackedVector2Array, t: Texture2D, width: float, surface: float, fade_out: bool) -> void:
 	var road := Line2D.new()

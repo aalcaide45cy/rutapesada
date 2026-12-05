@@ -30,8 +30,6 @@ const ACTIONS := [
 	["susp_preset", "Suspensión baja / normal / alta", [KEY_I]],
 	["lights", "Luces: posición → cruce → apagar", [KEY_O]],
 	["high_beam", "Luces largas", [KEY_B]],
-	["ind_left", "Intermitente izquierdo", [KEY_COMMA]],
-	["ind_right", "Intermitente derecho", [KEY_PERIOD]],
 	["hazards", "Luces de emergencia", [KEY_X]],
 	["beacon", "Rotativo", [KEY_7]],
 	["horn", "Claxon (mantener)", [KEY_Y]],
@@ -44,6 +42,7 @@ const ACTIONS := [
 	["flip", "Enderezar camión", [KEY_T]],
 	["reset", "Reiniciar", [KEY_R]],
 	["legend", "Mostrar / ocultar leyenda", [KEY_F1]],
+	["music_next", "Música: siguiente tema", [KEY_F2]],
 	["menu", "Menú de opciones", [KEY_ESCAPE]],
 ]
 
@@ -53,9 +52,9 @@ const GROUPS := [
 	["CAMBIO Y TRACCIÓN", ["shift_up", "shift_down", "neutral", "toggle_auto", "toggle_awd", "diff_lock", "toggle_range", "chains"]],
 	["CRUCERO", ["cruise", "cruise_up", "cruise_down", "limiter"]],
 	["SUSPENSIÓN NEUMÁTICA", ["susp_up", "susp_down", "susp_preset"]],
-	["LUCES Y ACCESORIOS", ["lights", "high_beam", "ind_left", "ind_right", "hazards", "beacon", "horn", "air_horn", "wipers"]],
+	["LUCES Y ACCESORIOS", ["lights", "high_beam", "hazards", "beacon", "horn", "air_horn", "wipers"]],
 	["REMOLQUE Y CARGA", ["hitch", "load", "dump", "refuel"]],
-	["OTROS", ["flip", "reset", "legend", "menu"]],
+	["OTROS", ["flip", "reset", "legend", "music_next", "menu"]],
 ]
 
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]

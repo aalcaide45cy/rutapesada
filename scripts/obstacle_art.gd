@@ -96,7 +96,7 @@ static func _skin_bridge(body: Node) -> void:
 	var size: Vector2 = deck.shape.size
 	var bottom := deck.position.y + size.y * 0.5
 	var cx := deck.position.x
-	var clear := 154.0      # RoadObstacles.BRIDGE_CLEAR
+	var clear := RoadObstacles.BRIDGE_CLEAR
 	_hide_polys(body)
 	var t := tex("bridge.png")
 	var w := size.x + 12.0

@@ -3,7 +3,7 @@ extends Node2D
 ## Remolque con caja basculante: la caja (bed) gira sobre una bisagra trasera
 ## movida por el motor del PinJoint2D (como un pistón hidráulico).
 
-const HITCH_LOCAL := Vector2(166, -24)   # pivote (a la altura de la quinta rueda del camión)
+const HITCH_LOCAL := Vector2(157, -14)   # pivote: el bulón (king pin) del cuello dibujado en tframe.png
 const BED_HINGE := Vector2(-131, -8)
 const BED_LEN := 252.0
 const TIP_ANGLE := 58.0  # grados
@@ -109,10 +109,11 @@ func build(pos: Vector2) -> void:
 	bed_joint = Util.pin(self, bed.position, frame, bed)
 
 ## Freno del remolque: con el freno de servicio, o freno de emergencia si va suelto.
-func apply_brake(b: float, delta: float) -> void:
+func apply_brake(b: float, delta: float, t_full := Truck.BRAKE_T) -> void:
 	var t := 0.0
+	var v := frame.linear_velocity.dot(Vector2.RIGHT.rotated(frame.rotation))
 	for w in wheels:
-		t += Truck.apply_wheel_brake(w, b, delta)
+		t += Truck.apply_wheel_brake(w, b, delta, t_full, v)
 	frame.apply_torque(-t * Truck.BRAKE_REACTION)
 
 ## Peso que cargan los ejes del remolque (toneladas "de juego").
@@ -143,6 +144,7 @@ func bed_tilt_deg() -> float:
 	return rad_to_deg(wrapf(frame.rotation - bed.rotation, -PI, PI))
 
 var raising := false
+var hydraulics_on := true
 var target := 0.0   # ángulo objetivo (rad, negativo = levantada)
 
 ## Elevación de la suspensión neumática del remolque (va conectada a la de la tractora): px extra de altura.
@@ -159,7 +161,9 @@ func _physics_process(delta: float) -> void:
 	if not bed:
 		return
 	var goal := -deg_to_rad(TIP_ANGLE) if raising else 0.0
-	target = move_toward(target, goal, (0.6 if raising else 1.2) * delta)
+	# Sin hidráulica (suelto o motor parado) la válvula queda cerrada: la caja no sube ni baja
+	if hydraulics_on:
+		target = move_toward(target, goal, (0.6 if raising else 1.2) * delta)
 	var rel := wrapf(bed.rotation - frame.rotation, -PI, PI)
 	var rel_vel := bed.angular_velocity - frame.angular_velocity
 	var torque := PISTON_K * (target - rel) - PISTON_D * rel_vel

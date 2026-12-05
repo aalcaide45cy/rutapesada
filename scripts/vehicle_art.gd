@@ -27,7 +27,9 @@ const CAB_APEX_Y := 25.0          # Y local del chasis donde queda lo alto del p
 # Chasis de remolque (tframe.png, 1024x248): pasos de rueda y parte alta del paso
 const TF_ARCH := [167.6, 335.2]
 const TF_APEX := 151.6
-const TF_APEX_Y := 25.0
+## Las ruedas del remolque quedan con el centro en y≈29,5 (radio 22): lo alto del paso de rueda va justo
+## encima de la rueda. (Con 25 las ruedas quedaban metidas en el chasis y las patas llegaban al suelo.)
+const TF_APEX_Y := 6.5
 
 static var cab_skin := "red"
 
@@ -124,7 +126,8 @@ static func skin_truck_spec(truck: Truck, spec: Dictionary) -> Dictionary:
 	truck.exhaust.texture = smoke_texture()
 	truck.exhaust.scale_amount_min = 0.35
 	truck.exhaust.scale_amount_max = 0.6
-	var tail: Vector2 = to_local.call(Vector2(a.xl + 10, a.cy - a.r * 1.15))
+	# Piloto trasero: en la trasera del bastidor, a la altura del paso de rueda (no flotando en el aire)
+	var tail: Vector2 = to_local.call(Vector2(a.xl + 8, a.cy - a.r * 0.55))
 	for bl in truck.brake_lights:
 		bl.polygon = Util.circle_points(4.5, 12, tail)
 		bl.z_index = Z_CAB + 1
@@ -142,7 +145,7 @@ static func skin_truck_spec(truck: Truck, spec: Dictionary) -> Dictionary:
 		var lx: float = to_local.call(Vector2(a.arches[i], 0)).x
 		ws.position = Vector2(lx, Truck.WHEEL_Y + Truck.WHEEL_R - TruckDB.ARCH_R_GAME * TruckDB.WHEEL_FILL)
 		var phys: int = 1 if i >= a.arches.size() - nfront else 0
-		visual.append([ws, lx, phys])
+		visual.append([ws, lx, phys, 0.0])
 	var helper := VehicleArt.new()
 	helper.name = "VehicleArtHelper"
 	helper.set_meta("truck", truck)
@@ -215,7 +218,7 @@ static func skin_crate(c: RigidBody2D, size := 32.0) -> void:
 	s.modulate = Color(1, 1, 1).lerp(Color(0.85, 0.78, 0.7), randf())
 
 # ---------------------------------------------------------------- por frame
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if has_meta("truck"):
 		var t: Truck = get_meta("truck")
 		for bl in t.brake_lights:
@@ -225,7 +228,10 @@ func _process(_delta: float) -> void:
 				var w: RigidBody2D = t.wheels[v[2]]
 				var lp := t.chassis.to_local(w.global_position)
 				v[0].position = Vector2(v[1], lp.y + Truck.WHEEL_R - TruckDB.ARCH_R_GAME * TruckDB.WHEEL_FILL)   # apoyada en el suelo
-				v[0].rotation = w.global_rotation - t.chassis.global_rotation
+				# La rueda dibujada es más pequeña que la física: gira más deprisa para no "patinar"
+				# (giro = distancia recorrida / radio dibujado)
+				v[3] += (w.angular_velocity - t.chassis.angular_velocity) * delta * Truck.WHEEL_R / (TruckDB.ARCH_R_GAME * TruckDB.WHEEL_FILL)
+				v[0].rotation = wrapf(v[3], -PI, PI)
 	if has_meta("trailer"):
 		var tr: Trailer = get_meta("trailer")
 		var gate: Sprite2D = get_meta("gate")

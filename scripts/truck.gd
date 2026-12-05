@@ -9,13 +9,22 @@ extends Node2D
 ## el camión salga y acelere como uno real (sale en 3ª-6ª, ~0,1 g) y que aun así suba
 ## las rampas de la ruta usando marchas cortas y la reductora.
 
-const HITCH_LOCAL := Vector2(-90, -12)   # pivote sobre la quinta rueda
+const HITCH_LOCAL := Vector2(-90, -2)    # pivote sobre la quinta rueda
 const WHEEL_X := [-80.0, 100.0]      # [0] = eje trasero (siempre motriz), [1] = delantero
 const WHEEL_Y := 38.0
 const WHEEL_R := 24.0
 const AIR_TORQUE := 20000.0
-const BRAKE_T := 24000.0             # par de freno por rueda (a plena presión)
+const BRAKE_T := 24000.0             # par de freno de estacionamiento por rueda (remolque suelto)
 const LOCK_SPIN := 1.2               # rad/s: por debajo, el freno bloquea la rueda del todo
+## Frenada de servicio. Un camión real frena a fondo a ~0,5-0,6 g con ABS (y mucho menos con
+## frenadas normales: 0,1-0,3 g). La gravedad del juego es 2,5 g reales, así que el agarre de las
+## ruedas permitiría frenar a 3 g: por eso el par de freno se calcula con la masa del conjunto
+## y el ABS suelta la rueda antes de que se bloquee.
+const DECEL_MAX := 230.0             # px/s² a fondo (≈ 5,7 m/s², 0,58 g reales)
+const ABS_SLIP := 0.12               # deslizamiento a partir del cual el ABS suelta presión
+const PEDAL_FIRST := 0.18            # presión al tocar el freno (frenada suave, ~0,1 g)
+const PEDAL_RATE := 0.75             # /s: la presión sube mientras se mantiene el pedal
+const AIR_LAG := 4.0                 # /s: retardo del circuito neumático
 const ROLL_RES := 0.006              # resistencia a la rodadura en asfalto (fracción del peso)
 const AERO := 0.00011                # resistencia del aire (· v²)
 const DRIVE_REACTION := 0.55         # parte del par motriz que levanta el morro (anti-squat del eje)
@@ -49,7 +58,7 @@ const DOWN_RPM := 900.0
 const LAUNCH_ACCEL := 75.0           # px/s² que busca la caja al elegir la marcha de salida
 
 # ---- Suspensión (longitud del fuelle, px)
-const SUSP_MIN := 30.0
+const SUSP_MIN := 40.0
 const SUSP_MAX := 64.0
 const SUSP_DEFAULT := 46.0
 const SUSP_RATE := 22.0              # px/s al subir o bajar
@@ -58,7 +67,9 @@ const SUSP_ZETA := 0.32              # amortiguación (fracción de la crítica)
 const LEVEL_TAU := 2.2               # s: lo que tarda la válvula niveladora en corregir
 ## Fuera de la altura de marcha no se puede ir rápido (como el ECAS real: si te pasas, vuelve a la altura normal)
 const SUSP_HIGH_FROM := 54.0         # px: por encima, "suspensión alta"
-const SUSP_LOW_FROM := 38.0          # px: por debajo, "suspensión baja"
+const SUSP_LOW_FROM := 43.0          # px: por debajo, "suspensión baja"
+## Bajada máxima: −6 px (≈15 cm, como un ECAS real). Más abajo las ruedas se metían en la carrocería.
+const SUSP_LOW_MIN := 40.0
 const SUSP_HIGH_KMH := 25.0
 const SUSP_LOW_KMH := 30.0
 
@@ -82,6 +93,10 @@ var tyre_friction := 1.4
 var brake_mult := 1.0
 var shift_time := SHIFT_TIME
 var retarder_mult := 1.0
+var brake_wheels := 4                # ruedas con freno del conjunto (tractora + remolque enganchado)
+var brake_wheel_t := 0.0             # par de freno por rueda a plena presión (lo calcula drive())
+var brake_press := 0.0               # presión real en los cilindros de freno (0..1), también para el remolque
+var abs_active := false
 var wheels: Array[RigidBody2D] = []
 var springs: Array[DampedSpringJoint2D] = []
 var spring_anchors: Array[Vector2] = []
@@ -154,7 +169,7 @@ func configure(spec: Dictionary, upgrades: Dictionary = {}) -> void:
 	gear_names = ["R", "N"]
 	for i in gears.size() - 2:
 		gear_names.append(str(i + 1))
-	susp_min = st.susp_min
+	susp_min = maxf(st.susp_min, SUSP_LOW_MIN)
 	susp_max = st.susp_max
 	susp_len = clampf(SUSP_DEFAULT, susp_min, susp_max)
 	susp_target = susp_len
@@ -171,7 +186,10 @@ func configure(spec: Dictionary, upgrades: Dictionary = {}) -> void:
 	var pwb := maxf(wb, MIN_PHYS_WB)
 	visual_rear_x = 10.0 - wb * 0.5
 	wheel_x = [10.0 - pwb * 0.5, 10.0 + pwb * 0.5]
-	hitch_local = Vector2(visual_rear_x - 10.0, -12)
+	# Quinta rueda: en los dibujos de la flota el plato está un poco por delante del eje trasero y más
+	# bajo que en el camión de polígonos; el pivote va donde se ve el plato (si no, el cuello del
+	# remolque quedaba flotando por detrás y por encima).
+	hitch_local = Vector2(visual_rear_x + 12.0, 1.0)
 
 func build(pos: Vector2) -> void:
 	chassis = RigidBody2D.new()
@@ -369,8 +387,12 @@ func _force_needed(v: float) -> float:
 	var slope := -sin(chassis.rotation) * signf(v if absf(v) > 1.0 else 1.0)
 	return train_mass * G * (slope + roll_res) + AERO * v * v
 
-## Marcha de salida: la más larga que aún da una aceleración decente con esta carga y pendiente.
+## Marcha de salida: siempre 1ª (como haría un conductor; la caja sube rápido si va ligero).
 func start_gear() -> int:
+	return 2
+
+## (Antiguo) la marcha más larga que aún daría una aceleración decente: ya no se usa para salir.
+func _longest_start_gear() -> int:
 	var need := _force_needed(0.0) + train_mass * LAUNCH_ACCEL
 	var best := 2
 	for g in range(2, gears.size()):
@@ -463,20 +485,26 @@ func toggle_auto() -> String:
 	auto_gearbox = not auto_gearbox
 	return "Cambio AUTOMÁTICO" if auto_gearbox else "Cambio MANUAL (Q sube, Z baja)"
 
-## b = 0 sin freno, 1 = frenada máxima. Bloquea la rueda si ya casi no gira.
-## Devuelve el par aplicado a la rueda (la reacción va al chasis: el morro se hunde).
-static func apply_wheel_brake(w: RigidBody2D, b: float, delta: float) -> float:
+## Freno de una rueda. t_full = par a plena presión, b = presión 0..1 (más de 1 = freno de muelle),
+## v_ground = velocidad del vehículo sobre el suelo. Con el vehículo prácticamente parado la rueda
+## queda bloqueada (aparcado); en marcha, el ABS suelta la presión si la rueda empieza a deslizar.
+## Devuelve el par aplicado (la reacción va al chasis: el morro se hunde).
+static func apply_wheel_brake(w: RigidBody2D, b: float, delta: float, t_full := BRAKE_T, v_ground := 0.0, abs_on := true) -> float:
 	if b <= 0.0:
 		if w.lock_rotation:
 			w.lock_rotation = false
 		return 0.0
-	if absf(w.angular_velocity) < LOCK_SPIN:
+	if absf(w.angular_velocity) < LOCK_SPIN and absf(v_ground) < 12.0:
 		w.angular_velocity = 0.0
 		w.lock_rotation = true
 		return 0.0
 	w.lock_rotation = false
+	var t := t_full * b
+	var surf := absf(w.angular_velocity) * WHEEL_R
+	if abs_on and absf(v_ground) > 30.0 and surf < absf(v_ground) * (1.0 - ABS_SLIP):
+		t *= 0.2                          # ABS: suelta y deja que la rueda recupere giro
 	var inertia := w.inertia if w.inertia > 0.0 else 0.5 * w.mass * 576.0
-	var t := minf(BRAKE_T * b, absf(w.angular_velocity) * inertia / delta)   # sin invertir el giro
+	t = minf(t, absf(w.angular_velocity) * inertia / delta)   # sin invertir el giro
 	var applied := -signf(w.angular_velocity) * t
 	w.apply_torque(applied)
 	return applied
@@ -492,7 +520,13 @@ func _update_air(brake: bool, delta: float) -> void:
 		air_purged.emit()                 # el secador purga: "pssst"
 	elif not compressor_on and lo < AIR_CUT_IN:
 		compressor_on = true
-	var rate := (0.25 + 0.45 * rpm / 1500.0) * delta if (compressor_on and engine_running) else 0.0
+	# Compresor movido por el motor: el caudal va con las vueltas (al ralentí carga muy despacio,
+	# a 1200-1500 rpm unas 3-4 veces más rápido) y cae al acercarse a la presión de corte.
+	# Ralentí: de 4 a 8,5 bar en ~70 s; a 1500 rpm, en ~20 s.
+	var rate := 0.0
+	if compressor_on and engine_running:
+		var flow := 0.055 * pow(maxf(rpm, 0.0) / IDLE_RPM, 1.35)
+		rate = flow * (1.0 - 0.4 * air_min() / AIR_MAX) * delta
 	for i in 2:
 		var use := 0.0
 		if brake and not braking:
@@ -542,10 +576,17 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 	if cap > 0.0 and absf(v) > cap:
 		throttle_in = minf(throttle_in, clampf((cap + 15.0 - absf(v)) / 15.0, 0.0, 1.0))
 	throttle_pedal = move_toward(throttle_pedal, throttle_in, (2.5 if throttle_in > throttle_pedal else 5.0) * delta)
-	brake_pedal = move_toward(brake_pedal, 1.0 if brake else 0.0, (1.6 if brake else 5.0) * delta)
+	# Freno: al pisar entra suave y la presión sube mientras se mantiene (con teclado no hay
+	# término medio: así un toque frena poco y mantener pulsado llega a la frenada a fondo)
+	if brake:
+		brake_pedal = minf(1.0, maxf(brake_pedal, PEDAL_FIRST) + PEDAL_RATE * delta)
+	else:
+		brake_pedal = move_toward(brake_pedal, 0.0, 5.0 * delta)
 	var throttle := throttle_pedal * power_factor
 	_update_air(brake, delta)
 	var brake_power := clampf(air_min() / AIR_WARN, 0.25, 1.0) * brake_eff * brake_wear * brake_pedal
+	brake_press = move_toward(brake_press, brake_power, AIR_LAG * delta)
+	brake_wheel_t = train_mass * DECEL_MAX * WHEEL_R / maxf(1.0, float(brake_wheels)) * brake_mult
 
 	# Arranque: el motor se embala un momento antes de quedarse al ralentí
 	if engine_running and not _was_running:
@@ -670,13 +711,18 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 			hill_hold = 0.0
 	var hold := 0.8 if (hill_hold > 0.0 and not brake) else 0.0
 	var brake_t := 0.0
+	abs_active = false
 	for i in wheels.size():
-		var b := maxf(brake_power if brake_pedal > 0.0 else 0.0, hold)
+		var b := maxf(brake_press, hold)
+		var tf := brake_wheel_t
 		if spring_brake and i == 0:
-			b = maxf(b, 1.3)
-		brake_t += apply_wheel_brake(wheels[i], b * brake_mult, delta)
+			b = maxf(b, 1.0)
+			tf = maxf(tf, BRAKE_T)            # el freno de muelle retiene con su propio par
+		if b > 0.0 and absf(v) > 30.0 and absf(wheels[i].angular_velocity) * WHEEL_R < absf(v) * (1.0 - ABS_SLIP):
+			abs_active = true
+		brake_t += apply_wheel_brake(wheels[i], b, delta, tf, v)
 	# Calentamiento de frenos (bajadas largas frenando sin retarder => pierden eficacia)
-	brake_temp += absf(v) * 0.9 * brake_power * delta
+	brake_temp += absf(v) * 0.9 * brake_press * delta
 	brake_temp = maxf(AMBIENT_C, brake_temp - (brake_temp - AMBIENT_C) * (0.015 + absf(v) * 0.00003) * delta * 10.0)
 	brake_eff = 1.0 - clampf((brake_temp - 300.0) / 300.0, 0.0, 0.6)
 	# Transferencia de carga: la reacción del par motriz levanta el morro y la del freno lo hunde

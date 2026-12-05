@@ -19,8 +19,6 @@ var _total := 0
 var _bar: ProgressBar
 var _bar_label: Label
 var _layer: Control           # contenido que cambia (carga / título / menú / ranuras)
-var _truck_sprite: TextureRect
-var _truck_i := 0
 var _t := 0.0
 var _min_time := 1.2          # la pantalla de carga se ve al menos un instante
 
@@ -30,6 +28,7 @@ func _ready() -> void:
 	Settings.load_all()
 	Settings.apply_video()
 	Settings.apply_audio()
+	Music.play_context("menu")
 	UiKit.full_rect(self)
 	theme = _menu_theme()
 	var bg := ColorRect.new()
@@ -58,7 +57,6 @@ func _menu_theme() -> Theme:
 func _clear() -> void:
 	for c in _layer.get_children():
 		c.queue_free()
-	_truck_sprite = null
 
 # ---------------------------------------------------------------- carga
 func _show_loading() -> void:
@@ -126,11 +124,6 @@ func _process(delta: float) -> void:
 			load("res://hub.tscn")
 			load("res://main.tscn")
 			_show_title()
-	elif _truck_sprite:
-		# Desfile de camiones en el título y el menú
-		_truck_sprite.position.x += delta * 60.0
-		if _truck_sprite.position.x > size.x + 40.0:
-			_next_truck()
 
 # ---------------------------------------------------------------- título
 func _show_title() -> void:
@@ -153,8 +146,8 @@ func _show_title() -> void:
 	var press := HudTheme.label("Pulsa cualquier tecla", 22, HudTheme.INK)
 	press.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	press.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	press.offset_top = -110
-	press.offset_bottom = -80
+	press.offset_top = -290       # por encima de la carretera del desfile
+	press.offset_bottom = -260
 	press.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_layer.add_child(press)
 	var tw := press.create_tween().set_loops()
@@ -162,23 +155,11 @@ func _show_title() -> void:
 	tw.tween_property(press, "modulate:a", 1.0, 0.8)
 
 func _add_parade() -> void:
-	_truck_sprite = TextureRect.new()
-	_truck_sprite.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_truck_sprite.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
-	_truck_sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_layer.add_child(_truck_sprite)
-	_truck_i = randi() % SHOWCASE.size()
-	_next_truck()
-
-func _next_truck() -> void:
-	var spec := TruckDB.get_spec(SHOWCASE[_truck_i % SHOWCASE.size()])
-	_truck_i += 1
-	var tex := TruckDB.preview(spec)
-	_truck_sprite.texture = tex
-	var h := 150.0
-	var w := h * tex.get_width() / tex.get_height()
-	_truck_sprite.size = Vector2(w, h)
-	_truck_sprite.position = Vector2(-w - 20.0, size.y - h - 40.0)
+	var p := Parade.new()
+	var list := SHOWCASE.duplicate()
+	list.shuffle()
+	p.showcase = list
+	_layer.add_child(p)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if state == "title" and (event is InputEventKey or event is InputEventMouseButton or event is InputEventJoypadButton) and event.is_pressed():

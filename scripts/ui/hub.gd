@@ -15,6 +15,7 @@ var _toast: Label
 var _toast_t := 0.0
 
 func _ready() -> void:
+	Music.play_context("menu")
 	if not Game.has_game():
 		# Lanzado directamente (pruebas): partida temporal en la ranura 0 si existe
 		if not Game.load_slot(maxi(0, Game.latest_slot())):

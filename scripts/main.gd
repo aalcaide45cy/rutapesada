@@ -59,6 +59,7 @@ var msg: Label
 var msg_time := 0.0
 var start_x := 0.0
 var stuck_time := 0.0
+var _dump_warned := false
 
 # Modos para pruebas / grabación
 var autopilot := false
@@ -76,6 +77,7 @@ func _ready() -> void:
 	Settings.apply_video()
 	Settings.apply_audio()
 	_setup_job()
+	Music.play_context("drive")
 	_build_background()
 	_build_terrain()
 	_build_zones()
@@ -198,10 +200,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		sys.toggle_lights()
 	elif event.is_action("high_beam"):
 		sys.toggle_high_beam()
-	elif event.is_action("ind_left"):
-		sys.set_indicator(-1)
-	elif event.is_action("ind_right"):
-		sys.set_indicator(1)
+	elif event.is_action("music_next"):
+		Music.next_track()
+		show_msg("Música: %s" % Music.now_playing() if Music.has_music() else "No hay música en audio/music/")
 	elif event.is_action("hazards"):
 		sys.hazards = not sys.hazards
 	elif event.is_action("beacon"):
@@ -607,7 +608,7 @@ func _physics_process(delta: float) -> void:
 		audio.rain = env.rain
 		audio.volume = 1.0
 		var recorded := Settings.engine_recorded and engine_samples != null
-		audio.engine_gain = (0.22 if recorded else 1.0) * Settings.vol_engine / maxf(Settings.vol_sfx, 0.05)
+		audio.engine_gain = 0.22 if recorded else 1.0      # el volumen lo pone el bus "Motor"
 		if engine_samples:
 			engine_samples.rpm = truck.rpm
 			engine_samples.load_signal = truck.load_signal
@@ -628,7 +629,16 @@ func _physics_process(delta: float) -> void:
 	else:
 		stuck_time = maxf(0.0, stuck_time - delta)
 	obstacles.update(delta)
-	trailer.set_dump(dump)
+	# La caja basculante se mueve con la hidráulica de la tractora (toma de fuerza): solo con el
+	# remolque enganchado y el motor en marcha. Suelto o con el motor parado se queda como está.
+	var can_dump := is_instance_valid(hitch_joint) and truck.engine_running
+	if dump and not can_dump and not _dump_warned:
+		_dump_warned = true
+		show_msg("Para bascular, engancha el remolque (%s) y arranca el motor: la hidráulica va con la toma de fuerza" % Settings.keys_text("hitch"))
+	if not dump:
+		_dump_warned = false
+	trailer.set_dump(dump and can_dump)
+	trailer.hydraulics_on = can_dump
 	trailer.set_ride_lift(truck.susp_len - Truck.SUSP_DEFAULT, delta)
 	_update_crates(delta)
 	_update_job(delta)
@@ -772,6 +782,7 @@ func _build_hud() -> void:
 	wfx = WindshieldFx.new()
 	wfx.env = env
 	wfx.sys = sys
+	wfx.truck = truck
 	wlayer.add_child(wfx)
 
 	# Leyenda de teclas (arriba a la derecha)
@@ -805,7 +816,6 @@ func _build_hud() -> void:
 	_refresh_legend()
 	audio = EngineAudio.new()
 	add_child(audio)
-	audio.player.bus = Settings.BUS_SFX
 	if EngineSamples.available():
 		engine_samples = EngineSamples.new()
 		add_child(engine_samples)

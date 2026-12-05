@@ -3,14 +3,15 @@ extends Node2D
 ## Tramos que obligan a usar la suspensión neumática:
 ##  - Montículos de tierra/rocas en la pista: con la suspensión normal o baja el chasis roza
 ##    (chispas, ruido y daños en los bajos). Hay que subirla (alta: máx. 25 km/h).
-##  - Puente bajo (gálibo 3,8 m): con la suspensión normal la cabina (4 m) golpea el puente.
+##  - Puente bajo (gálibo 3,9 m): con la suspensión normal la cabina (4 m) golpea el puente.
 ##    Hay que bajarla (baja: máx. 30 km/h).
 ## Los daños se acumulan en sys.dmg_chassis y se reparan en la gasolinera.
 ## Dibujo con polígonos sencillos; el hilo de arte puede vestirlos (grupos "obstacle" y "bridge").
 
 const MOUND_H := 56.0          # px sobre la calzada (1,4 m): solo pasa con la suspensión alta
 const MOUND_W := 400.0
-const BRIDGE_CLEAR := 162.0    # px libres bajo el tablero (4,05 m): pasa con la suspensión bajada (≤ 36)
+const BRIDGE_CLEAR := 158.5    # px libres bajo el tablero (3,96 m): la cabina mide 161 px con la suspensión normal
+                               # y 155 con la baja (Truck.SUSP_LOW_MIN = 40): solo pasa bajándola
 const BRIDGE_W := 150.0
 
 var main: Node
@@ -115,14 +116,14 @@ func _build_bridge(cx: float) -> void:
 		Util.add_poly(body, PackedVector2Array([Vector2(x - 6, gy - BRIDGE_CLEAR - 4), Vector2(x + 4, gy - BRIDGE_CLEAR - 4),
 			Vector2(x + 10, gy - BRIDGE_CLEAR - 14), Vector2(x, gy - BRIDGE_CLEAR - 14)]), Color(0.1, 0.1, 0.1) if i % 2 else Color(1.0, 0.8, 0.1), 4)
 	var lbl := Label.new()
-	lbl.text = "3,8 m"
+	lbl.text = "3,9 m"
 	lbl.add_theme_font_override("font", HudTheme.FONT_BOLD)
 	lbl.add_theme_font_size_override("font_size", 20)
 	lbl.add_theme_color_override("font_color", Color(0.1, 0.1, 0.1))
 	lbl.position = Vector2(cx - 24, gy - BRIDGE_CLEAR - deck_h + 8)
 	lbl.z_index = 5
 	body.add_child(lbl)
-	_sign(cx - 560.0, "GÁLIBO 3,8 m\nBAJA LA SUSP.", Color(1.0, 1.0, 1.0), true)
+	_sign(cx - 560.0, "GÁLIBO 3,9 m\nBAJA LA SUSP.", Color(1.0, 1.0, 1.0), true)
 
 ## Señal de aviso en un poste.
 func _sign(x: float, text: String, col: Color, round := false) -> void:
@@ -155,13 +156,13 @@ func suggested_susp(front_x: float, rear_x: float) -> float:
 			return truck.susp_max - 2.0
 	for bx in bridges:
 		if front_x > bx - 1100.0 and rear_x < bx + BRIDGE_W:
-			return truck.susp_min + 2.0
+			return truck.susp_min
 	return Truck.SUSP_DEFAULT
 
 ## Como un conductor: acercarse despacio a un puente bajo mientras la suspensión aún no ha bajado.
 func approach_limit(front_x: float) -> float:
 	for bx in bridges:
-		if front_x > bx - 1100.0 and front_x < bx + BRIDGE_W and truck.susp_len > truck.susp_min + 3.0:
+		if front_x > bx - 1100.0 and front_x < bx + BRIDGE_W and truck.susp_len > truck.susp_min + 1.0:
 			return 120.0
 	return 1.0e9
 
@@ -212,5 +213,5 @@ func update(delta: float) -> void:
 		if main.audio:
 			main.audio.gear_clunk()
 			main.audio.air_hiss(0.4)
-		main.show_msg("¡Golpe contra el puente! Gálibo 3,8 m: baja la suspensión (%s)" % Settings.keys_text("susp_down"))
+		main.show_msg("¡Golpe contra el puente! Gálibo 3,9 m: baja la suspensión (%s)" % Settings.keys_text("susp_down"))
 	_was_touching_bridge = touching_bridge
