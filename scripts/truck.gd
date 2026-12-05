@@ -881,9 +881,11 @@ func _update_suspension(delta: float) -> void:
 		# Con el fuelle hundido contra el tope o la rueda en el aire no se corrige (la válvula no "ve" la carga)
 		# (tampoco se desinfla con la rueda colgando: al pasar un montículo o un bache la rueda queda en el
 		# aire unos segundos y, al volver a apoyar, el fuelle desinflado dejaba el chasis tirado en la cresta)
-		var settled := length > BUMP_STOP + 4.0 and wheels[i].get_contact_count() > 0
-		if absf(err) > 0.04 and (settled or (err < 0.0 and air_min() < 3.0)):
-			var corr := clampf(err, -0.4, 0.4) * delta / LEVEL_TAU
+		# Hundido (err > 0) se infla aunque la rueda bote un instante; para desinflar hace falta la rueda apoyada.
+		var touching := wheels[i].get_contact_count() > 0
+		var can_fix := length > BUMP_STOP + 4.0 and (err > 0.0 or touching or air_min() < 3.0)
+		if absf(err) > 0.04 and can_fix:
+			var corr := clampf(err, -0.4, 1.0) * delta / LEVEL_TAU
 			if air_min() < 3.0:
 				corr = minf(corr, 0.0)                 # sin aire no puede inflar los fuelles
 			_bag_force[i] = clampf(_bag_force[i] * (1.0 + corr), 300.0, 20000.0)

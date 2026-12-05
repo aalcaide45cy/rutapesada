@@ -1087,6 +1087,10 @@ func _autopilot(delta: float) -> Array:
 					if ds < 40.0:
 						ap_state = "service"; ap_timer = 0.0
 				vmax = minf(vmax, obstacles.approach_limit(truck.chassis.global_position.x + 160.0))
+				# Montículo: como un conductor, llegar despacio y en marcha corta (con par), no lanzado en 8ª
+				for mx in obstacles.mounds:
+					if tx > mx - 1100.0 and trailer.frame.global_position.x < mx + 300.0:
+						vmax = minf(vmax, 70.0)
 				var sl := truck.susp_speed_limit()
 				if sl > 0.0:
 					vmax = minf(vmax, sl * TruckSystems.PX_PER_KMH - 10.0)
