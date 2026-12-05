@@ -33,7 +33,7 @@ var rules: RouteRules                     # límites, radares, gasolineras, desc
 var route_bar: RouteBar
 var hud_root: Control
 var ap_refuel := false                    # el autopiloto mantiene la tecla del surtidor
-var ap_low_mound := false                 # la reductora la metió el autopiloto por un montículo
+var ap_steep_t := 0.0
 var ap_stop_x := -1.0                     # el autopiloto va a parar en esta área (repostar / descansar)
 
 var truck: Truck
@@ -1055,7 +1055,12 @@ func _autopilot(delta: float) -> Array:
 				for mx1 in obstacles.mounds:
 					if truck.chassis.global_position.x > mx1 - 1100.0 and trailer.frame.global_position.x < mx1 + 400.0:
 						at_mound = true
-				truck.awd = truck.awd_capable and (surface in ["barro", "nieve", "arena"] or at_mound)
+				# …y también en las rampas fuertes con firme suelto (como haría un conductor con carga)
+				var steep := rad_to_deg(truck.chassis.rotation) < -4.0 and surface != "asfalto"
+				if steep:
+					ap_steep_t = 4.0
+				ap_steep_t = maxf(0.0, ap_steep_t - delta)
+				truck.awd = truck.awd_capable and (surface in ["barro", "nieve", "arena"] or at_mound or ap_steep_t > 0.0)
 				# …y el bloqueo en barro, o en cualquier firme suelto en cuanto una rueda patina
 				var slipping := false
 				for w in truck.wheels:
@@ -1067,9 +1072,8 @@ func _autopilot(delta: float) -> Array:
 				for mx0 in obstacles.mounds:
 					if truck.chassis.global_position.x > mx0 - 1100.0 and trailer.frame.global_position.x < mx0 + 400.0:
 						near_mound = true
-				if truck.low_range and not near_mound and absf(v) < 55.0 and (ap_low_mound or (absf(rad_to_deg(truck.chassis.rotation)) < 2.0 and truck.gear >= 4)):
+				if truck.low_range and not near_mound and absf(v) < 55.0 and truck.gear >= 4 and rad_to_deg(truck.chassis.rotation) > -3.0:
 					truck.toggle_range()
-					ap_low_mound = false
 				if not "--nosusp" in OS.get_cmdline_user_args():
 					truck.susp_target = obstacles.suggested_susp(truck.chassis.global_position.x + 160.0, trailer.frame.global_position.x - 140.0)
 				var tx := truck.chassis.global_position.x
@@ -1102,10 +1106,6 @@ func _autopilot(delta: float) -> Array:
 				for mx in obstacles.mounds:
 					if tx > mx - 1100.0 and trailer.frame.global_position.x < mx + 300.0:
 						vmax = minf(vmax, 50.0)
-						# …y con la reductora puesta (se mete casi parado, antes de la subida)
-						if not truck.low_range and absf(v) < 58.0 and tx < mx - 300.0:
-							truck.toggle_range()
-							ap_low_mound = true
 				var sl := truck.susp_speed_limit()
 				if sl > 0.0:
 					vmax = minf(vmax, sl * TruckSystems.PX_PER_KMH - 10.0)
