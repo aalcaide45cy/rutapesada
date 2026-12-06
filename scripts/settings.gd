@@ -27,7 +27,7 @@ const ACTIONS := [
 	["limiter", "Limitador sí / no", [KEY_9]],
 	["limiter_road", "Limitador al límite de la vía", [KEY_0]],
 	["limiter_auto", "Limitador automático (sigue la vía)", [KEY_6]],
-	["trip_computer", "Ordenador de a bordo (páginas)", [KEY_TAB]],
+	["trip_computer", "Ordenador de a bordo (páginas del cuadro)", [KEY_TAB]],
 	["susp_up", "Subir suspensión (mantener)", [KEY_U]],
 	["susp_down", "Bajar suspensión (mantener)", [KEY_J]],
 	["susp_preset", "Suspensión baja / normal / alta", [KEY_I]],
@@ -87,7 +87,7 @@ static var difficulty := 1               # 0 relajado, 1 normal, 2 realista (con
 static var limiter_on := true
 static var limiter_auto := false
 static var limiter_kmh := 90.0
-static var computer_page := 0            # 0 cerrado, 1..4
+static var computer_page := 0            # página del ordenador en el cuadro (0 = resumen)
 
 const BUS_ENGINE := "Motor"
 const BUS_SFX := "Efectos"

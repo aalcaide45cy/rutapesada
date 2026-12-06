@@ -180,7 +180,6 @@ func _ready() -> void:
 	for a in args:     # capturas: abrir el ordenador en una página (--ordenador=1..4) y limitador automático
 		if a.begins_with("--ordenador="):
 			trip_pc.page = int(a.substr(12))
-			trip_pc.visible = trip_pc.page > 0
 	if "--lim-auto" in args:
 		sys.limiter_auto = true
 		sys.limiter_on = true
@@ -1073,9 +1072,10 @@ func _build_hud() -> void:
 	dash.offset_bottom = -6.0
 	root.add_child(dash)
 
-	# Ordenador de a bordo (Tab), a la izquierda bajo la tarjeta del encargo
+	# Ordenador de a bordo (Tab): sus páginas salen en la pantalla central del cuadro
 	trip_pc = TripComputer.new()
-	root.add_child(trip_pc)
+	add_child(trip_pc)
+	dash.trip_pc = trip_pc
 
 	var wlayer := CanvasLayer.new()
 	wlayer.layer = 2

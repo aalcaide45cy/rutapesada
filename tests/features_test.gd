@@ -102,12 +102,13 @@ func _physics_process(delta):
 				Input.action_release("cruise_up")
 				_check(sy.limiter_kmh == 70.0, "mantener + 0,9 s desde 62 (+1 al pulsar fuera del bucle): 65 y 70 (%d)" % int(sy.limiter_kmh))
 				m.trip_pc.page = 0
-				for i in 4:
+				for i in TripComputer.PAGES.size() - 1:
 					m.trip_pc.next_page()
-					m.trip_pc._t = 1.0
-					var txt: String = m.trip_pc._render()
-					_check(txt.length() > 200, "ordenador página %d" % (i + 1))
+					var rows: Array = m.trip_pc.rows()
+					_check(rows.size() == 7, "ordenador página %d (%s): %d datos" % [m.trip_pc.page, TripComputer.PAGES[m.trip_pc.page], rows.size()])
+					for r in rows:
+						_check(String(r[0]).length() <= 14 and String(r[1]).length() <= 16, "  cabe en la pantalla: %s = %s" % [r[0], r[1]])
 				m.trip_pc.next_page()
-				_check(not m.trip_pc.visible, "ordenador se cierra tras la última página")
+				_check(m.trip_pc.page == 0, "tras la última página vuelve al resumen")
 				print("FEATURES " + ("OK" if ok else "FALLO"))
 				get_tree().quit()

@@ -119,7 +119,7 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
 
 | Tecla | Acción |
 |---|---|
-| Tab | Ordenador de a bordo: viaje → consumo → vehículo → ruta y normas → cerrar |
+| Tab | Ordenador de a bordo en la pantalla central del cuadro: resumen → viaje → consumo → conducción → motor → chasis → ruta |
 | T | Enderezar camión |
 | R | Reiniciar |
 | F1 | Mostrar / ocultar leyenda (también la pestaña de arriba a la derecha) |
@@ -163,7 +163,7 @@ testigo PRECAL.), **K** otra vez (arranca), espera a que los calderines pasen de
   rodadura, aire e inercia) a 200 g/kWh. Ralentí ≈ 2 L/h, 0 L/h en retención sin acelerar, ≈ 35 L/100 cargado en llano
   y más de 100 subiendo. El depósito baja con el tiempo comprimido de la ruta (como el tacógrafo).
 - Repostar: para junto al surtidor y apaga el motor (K): el freno de estacionamiento se echa solo. Mantén F hasta el 100 %.
-- Ordenador de a bordo (Tab): distancia, tiempos, velocidad media y máxima, consumo instantáneo y medio, autonomía,
+- Ordenador de a bordo (Tab), integrado en la pantalla central del cuadro: distancia, tiempos, velocidad media y máxima, consumo instantáneo y medio, autonomía,
   llegada estimada, AdBlue, conducción eficiente, temperaturas y presiones, pesos por eje, averías, límites, radares,
   limitador, tacógrafo, próximas paradas y multas.
 - Cada encargo empieza en la nave: hay que avanzar hasta el pórtico de carga (lo indica AHORA).

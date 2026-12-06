@@ -113,6 +113,8 @@ var _pipe := Biquad.new()
 var _growl := Biquad.new()
 var _muffler := Biquad.new()
 var _block := Biquad.new()
+var _body := Biquad.new()        # cuerpo del escape (~150 Hz): lo que da peso al ralentí en altavoces normales
+var _lope := 1.0                 # irregularidad de cada ciclo (2 vueltas): el "borboteo" de un diésel grande
 var _clatter := Biquad.new()
 var _roar := Biquad.new()
 var _intake := Biquad.new()
@@ -215,9 +217,10 @@ func _update_filters(r: float, ld: float) -> void:
 	_exhaust.bandpass(42.0 + r * 0.012, 1.4)                 # retumbe grave del tubo de escape
 	_pipe.bandpass(105.0 + r * 0.02, 1.1)                    # "chug" del tubo (se oye en altavoces pequeños)
 	_growl.bandpass(190.0 + r * 0.02, 0.8)                   # cuerpo del escape, ancho y ruidoso
-	_muffler.lowpass(150.0 + r * 0.05 + pull * 140.0, 0.8)   # silencioso: se abre algo con la carga
+	_muffler.lowpass(230.0 + r * 0.05 + pull * 140.0, 0.8)   # silencioso: se abre algo con la carga
 	_block.bandpass(430.0, 1.2)                              # bloque y culata (fijo)
-	_clatter.bandpass(1500.0 + r * 0.1, 1.6)                 # golpeteo de combustión del diésel
+	_body.bandpass(150.0 + r * 0.015, 0.9)                   # cuerpo grave del escape
+	_clatter.bandpass(1050.0 + r * 0.12, 1.4)                # golpeteo de combustión del diésel (sordo)
 	_roar.lowpass(260.0 + r * 0.08 + pull * 220.0, 0.7)      # caudal de gases (ronquido)
 	_intake.bandpass(750.0 + r * 0.12, 0.8)                  # admisión
 	_jake.bandpass(180.0 + r * 0.12, 1.4)                    # freno de escape (contrapresión)
@@ -283,6 +286,8 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 			if _phase >= 1.0:
 				_phase -= 1.0
 				_cyl = (_cyl + 1) % 6
+				if _cyl == 0:                       # cada ciclo completo, el ralentí "respira" un poco distinto
+					_lope = 1.0 + _rng.randf_range(-0.12, 0.12) * clampf((1100.0 - r) / 500.0, 0.0, 1.0)
 				_jitter = _rng.randf_range(-0.025, 0.025) * (1.4 if r < 800.0 else 0.7)
 				var strength: float
 				if running:
@@ -290,21 +295,30 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 					strength = 0.42 + 0.58 * pull - 0.22 * drag
 				else:
 					strength = 0.3                  # arrastre con el motor de arranque / parando
-				_env = CYL_GAIN[_cyl] * (0.92 + _rng.randf() * 0.16) * maxf(strength, 0.12)
-				_tick = (1.0 - pull * 0.55) * (1.0 if running else 0.25) * (1.2 if r < 800.0 else 1.0)
+				_env = CYL_GAIN[_cyl] * _lope * (0.92 + _rng.randf() * 0.16) * maxf(strength, 0.12)
+				_tick = (1.0 - pull * 0.55) * (1.0 if running else 0.25) * (0.55 if r < 800.0 else 0.8)
 			# Pulso de presión: subida rápida, caída exponencial (más larga con carga)
 			# Pulso ancho y blando (cilindrada grande, escape largo con silencioso)
 			var exc := _env * (0.8 + 0.2 * noise)
 			_env *= 0.9978 - pull * 0.0008
 			_flow = lerpf(_flow, _env, 0.004)
-			var ex := _exhaust.process(exc) * (2.2 + 1.2 * pull)
-			ex += _pipe.process(exc) * (2.0 + 1.4 * pull)
+			# Al ralentí, más cuerpo y armónicos en 60-300 Hz (en altavoces de PC el retumbe de 30-60 Hz
+			# no se oye y, si solo quedan los golpes de medios, suena a ciclomotor)
+			var idle_k := clampf((1150.0 - r) / 550.0, 0.0, 1.0) * (1.0 - pull)
+			var ex := _exhaust.process(exc) * (2.2 + 1.2 * pull) * (1.0 - 0.35 * idle_k)
+			ex += _pipe.process(exc) * (2.0 + 1.4 * pull + 1.2 * idle_k)
+			ex += _body.process(exc) * (1.2 + 0.8 * pull + 2.2 * idle_k)
 			var e := _muffler.process(ex) * 1.3
 			e += sin(_phase * TAU) * _env * (0.12 + 0.1 * pull)        # fundamental del encendido
+			# Armónicos del encendido (2º a 8º): un rumor tonal grave, como un 6 en línea de 13 litros
+			var hm := 0.0
+			for k in range(2, 9):
+				hm += sin(_phase * TAU * k + k * 0.7) / k
+			e += hm * _env * (0.05 + 0.16 * idle_k)
 			# Medios ruidosos (no tonales): el soplido del escape y el bloque
 			e += _growl.process(noise * _env) * (0.5 + 1.0 * pull)
 			e += _block.process(noise * _env) * (0.18 + 0.18 * pull)
-			e += _clatter.process(_tick * noise) * 0.32
+			e += _clatter.process(_tick * noise) * 0.2
 			_tick *= 0.9
 			e += _roar.process(noise * _flow) * (0.5 + 2.2 * pull)
 			e += _intake.process(noise) * (0.004 + 0.018 * pull) * clampf(r / 1500.0, 0.3, 1.4)
