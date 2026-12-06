@@ -1,6 +1,6 @@
 class_name VehicleArt
 extends Node
-## "Piel" de sprites para el camión y el remolque (arte generado con Higgsfield, original).
+## "Piel" de sprites para el camión y el remolque.
 ## No toca la física: oculta los Polygon2D de truck.gd / trailer.gd / truck_art.gd y
 ## cuelga Sprite2D de los mismos RigidBody2D, alineando los pasos de rueda con los ejes.
 

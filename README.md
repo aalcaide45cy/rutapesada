@@ -74,14 +74,16 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
 | G | Reductora (parado) |
 | 8 | Poner / quitar cadenas (parado) |
 
-**Crucero**
+**Crucero y limitador**
 
 | Tecla | Acción |
 |---|---|
 | C | Control de crucero |
-| + | Crucero +5 km/h |
-| - | Crucero −5 km/h |
-| 9 | Limitador 90 km/h |
+| + | Crucero (si está puesto) o limitador: un toque +1 km/h, mantenido de 5 en 5 |
+| - | Crucero o limitador: un toque −1 km/h, mantenido de 5 en 5 |
+| 9 | Limitador sí / no |
+| 0 | Fijar el limitador al límite de la vía |
+| 6 | Limitador automático: sigue solo el límite de cada tramo (lee las señales con antelación) |
 
 **Suspensión neumática**
 
@@ -110,12 +112,14 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
 | H | Enganchar / soltar remolque |
 | L | Cargar cajas |
 | E | Bascular (mantener) |
-| F | Repostar / reparar (gasolinera) |
+| F | Repostar (mantener, en la gasolinera, parado, con el motor apagado y el freno de mano) |
+| 1 | Reparar (gasolinera) |
 
 **Otros**
 
 | Tecla | Acción |
 |---|---|
+| Tab | Ordenador de a bordo: viaje → consumo → vehículo → ruta y normas → cerrar |
 | T | Enderezar camión |
 | R | Reiniciar |
 | F1 | Mostrar / ocultar leyenda (también la pestaña de arriba a la derecha) |
@@ -153,7 +157,16 @@ testigo PRECAL.), **K** otra vez (arranca), espera a que los calderines pasen de
 - Calderines de aire (dos circuitos): se cargan con el motor; aviso por debajo de 5,5 bar y freno de muelle automático por debajo de 4,5.
 - Temperatura del motor, presión de aceite, batería (24 V), gasóleo y AdBlue (sin AdBlue el motor pierde potencia).
 - Tacógrafo: 4 h 30 min de conducción máxima y pausa de 45 min (1 segundo = 1 minuto de juego). Multa si te pasas.
-- Crucero (C, +/-) y limitador de 90 km/h (9).
+- Crucero (C, +/-) y limitador ajustable (9 sí/no, +/- de 1 en 1 o de 5 en 5, 0 = límite de la vía, 6 = automático).
+  El modo y la velocidad del limitador se guardan en los ajustes.
+- Consumo realista: se calcula con la potencia que pediría un camión de verdad (masa real del conjunto, pendiente,
+  rodadura, aire e inercia) a 200 g/kWh. Ralentí ≈ 2 L/h, 0 L/h en retención sin acelerar, ≈ 35 L/100 cargado en llano
+  y más de 100 subiendo. El depósito baja con el tiempo comprimido de la ruta (como el tacógrafo).
+- Repostar: para junto al surtidor y apaga el motor (K): el freno de estacionamiento se echa solo. Mantén F hasta el 100 %.
+- Ordenador de a bordo (Tab): distancia, tiempos, velocidad media y máxima, consumo instantáneo y medio, autonomía,
+  llegada estimada, AdBlue, conducción eficiente, temperaturas y presiones, pesos por eje, averías, límites, radares,
+  limitador, tacógrafo, próximas paradas y multas.
+- Cada encargo empieza en la nave: hay que avanzar hasta el pórtico de carga (lo indica AHORA).
 - Peso por eje y del remolque en la pantalla del salpicadero.
 - Averías por maltrato: motor recalentado o sin aceite, embrague quemado, frenos sobrecalentados, diferencial bloqueado a velocidad. Se reparan en la gasolinera (F).
 - Luces: posición/gálibo, cruce, largas, intermitentes, emergencia, rotativo, freno y marcha atrás. Las del remolque solo funcionan enganchado.
@@ -174,11 +187,11 @@ Para escuchar una demo grabada con la simulación: `godot --headless --fixed-fps
   velocímetro con cuentakilómetros y marcas de limitador/crucero, gasóleo + AdBlue y temperatura.
 - Testigos con símbolos (no texto) en `scripts/telltales.gd`. Al dar contacto, autotest: barrido de agujas y testigos encendidos.
 - Todo vectorial y anclado a los bordes: nítido en 4K y bien colocado en 16:9, 16:10 o ultrapanorámico.
-- Tipografía Barlow Semi Condensed (licencia SIL OFL, en `fonts/`): se puede vender con el juego.
+- Tipografía Barlow Semi Condensed. Las licencias de terceros (motor Godot y tipografía) están en `licencias.txt`:
+  al exportar, añade `*.txt` en "Filtros para exportar archivos que no son recursos" o copia el archivo junto al ejecutable.
 
 ## Gráficos
-El camión, las ruedas y el escenario están dibujados con polígonos en el propio código (arte original,
-sin recursos de terceros, así que no hay licencias que respetar).
+Arte original del juego (camiones, remolque, terreno, fondos y estaciones) en `art/`.
 
 ## Objetivo del prototipo
 Carga las cajas, cruza las colinas sin que se caigan y vuélcalas sobre la zona amarilla de DESCARGA.

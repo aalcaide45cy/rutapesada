@@ -1,6 +1,6 @@
 class_name TruckDB
 extends RefCounted
-## Los 50 camiones del juego (marcas y modelos ficticios, arte generado con Higgsfield) y sus mejoras.
+## Los 50 camiones del juego (marcas y modelos ficticios) y sus mejoras.
 ## Este archivo lo genera tools/gen_db.py a partir de las fichas y de las medidas de cada sprite:
 ##  art.arches = centro X de cada paso de rueda (px de la textura), art.r = radio del paso,
 ##  art.cy = Y del centro de rueda, art.rear/front = centro del grupo de ejes trasero/delantero.

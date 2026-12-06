@@ -23,6 +23,9 @@ var env: WorldEnv
 var hitched := true
 var trailer_load := 0.0
 var blink := 0.0
+## Presión de turbo a plena carga (bar relativos): un diésel de camión moderno sopla 2,2-2,5 bar;
+## la zona roja (sobrepresión, 2,7) no se alcanza funcionando bien.
+const TURBO_FULL_BAR := 2.3
 var speed_limit := 0                  # límite del tramo (marca roja en el velocímetro)
 
 # Agujas con inercia (como las de verdad) y autotest al dar contacto
@@ -64,7 +67,7 @@ func _process(delta: float) -> void:
 		"fuel": sys.fuel / sys.fuel_max if powered else 0.0,
 		"temp": sys.coolant if powered else 40.0,
 		"adblue": sys.adblue / TruckSystems.ADBLUE_MAX if powered else 0.0,
-		"boost": truck.boost * 2.4 if truck.engine_running else 0.0,
+		"boost": truck.boost * TURBO_FULL_BAR if truck.engine_running else 0.0,
 		"oilp": sys.oil_bar if powered else 0.0,
 		"oilc": maxf(40.0, sys.oil_c) if powered else 40.0,
 		"volts": sys.volts if powered else 16.0,
@@ -81,7 +84,7 @@ func _process(delta: float) -> void:
 		targets["fuel"] = maxf(targets["fuel"], k)
 		targets["temp"] = maxf(targets["temp"], 40.0 + k * 80.0)
 		targets["adblue"] = maxf(targets["adblue"], k)
-		for key2 in [["boost", 2.5], ["oilp", 6.0], ["oilc", 150.0], ["volts", 32.0], ["brk", 600.0], ["gbox", 150.0], ["lph", 120.0], ["susp", 10.0]]:
+		for key2 in [["boost", 3.0], ["oilp", 6.0], ["oilc", 150.0], ["volts", 32.0], ["brk", 600.0], ["gbox", 150.0], ["lph", 120.0], ["susp", 10.0]]:
 			targets[key2[0]] = maxf(targets[key2[0]], k * key2[1])
 	for key in _n:
 		var speed := 9.0 if key in ["rpm", "kmh", "boost"] else 3.0
@@ -231,9 +234,9 @@ func _wings(ox: float, powered: bool) -> void:
 		return
 	var col := TICK if powered else OFF
 	var left := [
-		["TURBO", "bar", "boost", 0.0, 2.5, ["0", "2.5"], [[2.2, 2.5, RED]]],
+		["TURBO", "bar", "boost", 0.0, 3.0, ["0", "3"], [[2.7, 3.0, RED]]],
 		["ACEITE", "bar", "oilp", 0.0, 6.0, ["0", "6"], [[0.0, 0.9, RED]]],
-		["ACEITE", "°C", "oilc", 40.0, 150.0, ["40", "150"], [[125.0, 150.0, RED]]],
+		["ACEITE", "°C", "oilc", 40.0, 150.0, ["40", "150"], [[130.0, 150.0, RED]]],
 		["BATERÍA", "V", "volts", 16.0, 32.0, ["16", "32"], [[16.0, 24.0, RED]]],
 	]
 	var right := [
@@ -491,7 +494,9 @@ func _display(r: Rect2, powered: bool) -> void:
 		cr = "SUSP %s  máx %d" % ["▲" if truck.susp_target > Truck.SUSP_HIGH_FROM or truck.susp_len > Truck.SUSP_HIGH_FROM else "▼", int(truck.susp_speed_limit())]
 		cr_col = AMB
 	elif sys.limiter_on:
-		cr = "LIM %d" % int(sys.limiter_kmh)
+		cr = ("LIM AUTO %d" if sys.limiter_auto else "LIM %d") % int(sys.limiter_kmh)
+		if sys.limiter_auto:
+			cr_col = HudTheme.INFO
 	_text_l(Vector2(x0 + 86, y0 + 87), cr, 11, cr_col, HudTheme.FONT_SEMI)
 	if truck.retarder > 0:
 		var rt: String = ["", "ESC", "RET 2", "RET 3"][truck.retarder]

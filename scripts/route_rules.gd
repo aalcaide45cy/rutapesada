@@ -16,6 +16,9 @@ const PUMP_TIME := 9.0                  # segundos para llenar un depósito vac�
 const FUEL_HALF := 200.0                # zona del surtidor (a cada lado del surtidor)
 const REST_HALF := 360.0                # zona de aparcamiento del área de descanso
 const RADAR_TOL := 3                    # margen del radar (km/h)
+## El depósito baja con el mismo tiempo comprimido que el tacógrafo, a la mitad: con el depósito
+## lleno se hace más o menos una ruta cargado y hay que repostar en ruta 1 o 2 veces.
+const FUEL_TIME_SHARE := 0.5
 
 static var free_tacho := {"drive": 0.0, "at": 0.0}   # sin partida (modo libre): se conserva al reiniciar
 
@@ -148,6 +151,10 @@ func next_fuel(x: float) -> Dictionary:
 			return st
 	return {}
 
+## Segundos de viaje "real" por cada segundo de juego, para el depósito.
+func fuel_time_k() -> float:
+	return drive_rate * 60.0 * FUEL_TIME_SHARE
+
 func tacho_left_min() -> float:
 	return TruckSystems.DRIVE_LIMIT_MIN - main.sys.drive_min
 
@@ -214,6 +221,12 @@ func _pump(delta: float, st: Dictionary) -> void:
 	var sys: TruckSystems = main.sys
 	if absf(main.truck.speed()) > 8.0:
 		return
+	# Para repostar: motor apagado (por seguridad, como en cualquier gasolinera) y freno de mano
+	if main.truck.engine_running or main.truck.cranking:
+		if _pump_idle > 0.5:
+			main.show_msg("Apaga el motor (%s) para repostar" % Settings.keys_text("ignition"))
+		_pump_idle = 0.0
+		return
 	if not main.handbrake:
 		if _pump_idle > 0.5:
 			main.show_msg("Pon el freno de mano (%s) para repostar" % Settings.keys_text("handbrake"))
@@ -228,17 +241,21 @@ func _pump(delta: float, st: Dictionary) -> void:
 	var cash: int = main._cash()
 	var room_f := sys.fuel_max - sys.fuel
 	var room_a := TruckSystems.ADBLUE_MAX - sys.adblue
-	if room_f < 0.05 and room_a < 0.05:
+	if room_f < 0.001 and room_a < 0.001:
+		sys.fuel = sys.fuel_max            # lleno de verdad: 100 %
+		sys.adblue = TruckSystems.ADBLUE_MAX
 		return
 	var l := 0.0
 	var cost := 0.0
-	if room_f >= 0.05:
+	if room_f >= 0.001:
 		l = minf(room_f, sys.fuel_max / PUMP_TIME * delta)
 		cost = l * price
 		if cost > cash - _owed + 0.001:
 			main.show_msg("No tienes dinero para más gasóleo")
 			return
-		sys.fuel += l
+		sys.fuel = minf(sys.fuel_max, sys.fuel + l)
+		if sys.fuel_max - sys.fuel < 0.001:
+			sys.fuel = sys.fuel_max
 		pump_litres += l
 		fuel_litres += l
 	else:
@@ -247,7 +264,9 @@ func _pump(delta: float, st: Dictionary) -> void:
 		if cost > cash - _owed + 0.001:
 			main.show_msg("No tienes dinero para más AdBlue")
 			return
-		sys.adblue += l
+		sys.adblue = minf(TruckSystems.ADBLUE_MAX, sys.adblue + l)
+		if TruckSystems.ADBLUE_MAX - sys.adblue < 0.001:
+			sys.adblue = TruckSystems.ADBLUE_MAX
 		pump_adblue += l
 		adblue_litres += l
 	pumping = true
@@ -285,9 +304,18 @@ func _update_panel(st: Dictionary, x: float) -> void:
 	var lines: PackedStringArray = []
 	lines.append("[color=#5fe08a][b]SURTIDOR[/b][/color]   gasóleo %.2f $/L · AdBlue %.2f $/L" % [price, price * 0.55])
 	lines.append("[code]%6.1f L   %s[/code]" % [pump_litres + pump_adblue, UiKit.money_text(int(round(pump_cost)))])
-	lines.append("Depósito %d / %d L   ·   AdBlue %d / %d L" % [int(sys.fuel), int(sys.fuel_max), int(sys.adblue), int(TruckSystems.ADBLUE_MAX)])
+	lines.append("Depósito %d / %d L (%d %%)   ·   AdBlue %d / %d L (%d %%)" % [int(round(sys.fuel)), int(round(sys.fuel_max)), _pct(sys.fuel, sys.fuel_max), int(round(sys.adblue)), int(TruckSystems.ADBLUE_MAX), _pct(sys.adblue, TruckSystems.ADBLUE_MAX)])
 	lines.append("Saldo: [b]%s[/b]" % UiKit.money_text(main._cash()))
-	var keys := "Mantén %s para repostar" % main._k("refuel")
+	var full := sys.fuel >= sys.fuel_max - 0.01 and sys.adblue >= TruckSystems.ADBLUE_MAX - 0.01
+	var keys := ""
+	if full:
+		keys = "Depósitos llenos" + main._after_fuel_text(true)
+	elif main.truck.engine_running:
+		keys = "Apaga el motor (%s) y mantén %s para repostar" % [main._k("ignition"), main._k("refuel")]
+	elif not main.handbrake:
+		keys = "Pon el freno de mano (%s) y mantén %s para repostar" % [main._k("handbrake"), main._k("refuel")]
+	else:
+		keys = "Mantén %s para repostar" % main._k("refuel")
 	if sys.damage_total() > 0.5:
 		keys += "  ·  %s reparar (%s)" % [main._k("repair"), UiKit.money_text(sys.repair_cost())]
 	lines.append(keys)
@@ -295,6 +323,12 @@ func _update_panel(st: Dictionary, x: float) -> void:
 	pump_panel.reset_size()
 	# Debajo de la tarjeta del encargo (arriba a la izquierda), lejos de la leyenda y de la guía
 	pump_panel.position = Vector2(14.0, 192.0)
+
+## Porcentaje que nunca enseña 100 sin estar lleno ni 99 estando lleno.
+static func _pct(v: float, vmax: float) -> int:
+	if v >= vmax - 0.01:
+		return 100
+	return mini(99, int(floor(v / vmax * 100.0)))
 
 # ---------------------------------------------------------------- multas
 func _round_fine(v: float) -> int:
@@ -349,5 +383,8 @@ func trip_summary() -> Dictionary:
 	if _owed > 0.0:
 		main._pay(int(ceil(_owed)))
 		_owed = 0.0
+	var sys: TruckSystems = main.sys
 	return {"fines": fines.duplicate(), "fines_total": fines_total, "fuel_l": fuel_litres,
-		"adblue_l": adblue_litres, "fuel_cost": int(round(fuel_cost))}
+		"adblue_l": adblue_litres, "fuel_cost": int(round(fuel_cost)),
+		"l100": sys.trip_l100(), "tank_l": sys.trip_tank_l, "trip_km": sys.trip_km,
+		"avg_kmh": sys.trip_km / (sys.trip_move_s / 3600.0) if sys.trip_move_s > 5.0 else 0.0}

@@ -319,6 +319,12 @@ func finish_job(res: Dictionary) -> Dictionary:
 	if not t.is_empty():
 		t.km = float(t.get("km", 0.0)) + float(res.get("km", 0.0))
 		t.damage = clampf(float(t.get("damage", 0.0)) + float(res.get("damage", 0.0)), 0.0, 100.0)
+		# Consumo medio histórico del camión (ordenador de a bordo y concesionario)
+		var trip: Dictionary = res.get("trip", {})
+		var tkm := float(trip.get("trip_km", 0.0))
+		if tkm > 0.1:
+			t.cons_km = float(t.get("cons_km", 0.0)) + tkm
+			t.cons_l = float(t.get("cons_l", 0.0)) + float(trip.get("l100", 0.0)) * tkm / 100.0
 	# El encargo hecho sale del tablón y entra otro
 	JobBoard.complete(data, job)
 	current_job = {}

@@ -22,9 +22,12 @@ const ACTIONS := [
 	["toggle_range", "Reductora (parado)", [KEY_G]],
 	["chains", "Cadenas para nieve (parado)", [KEY_8]],
 	["cruise", "Control de crucero", [KEY_C]],
-	["cruise_up", "Crucero +5 km/h", [KEY_EQUAL]],
-	["cruise_down", "Crucero −5 km/h", [KEY_MINUS]],
-	["limiter", "Limitador 90 km/h", [KEY_9]],
+	["cruise_up", "Crucero / limitador + (toque 1, mantener 5)", [KEY_EQUAL]],
+	["cruise_down", "Crucero / limitador − (toque 1, mantener 5)", [KEY_MINUS]],
+	["limiter", "Limitador sí / no", [KEY_9]],
+	["limiter_road", "Limitador al límite de la vía", [KEY_0]],
+	["limiter_auto", "Limitador automático (sigue la vía)", [KEY_6]],
+	["trip_computer", "Ordenador de a bordo (páginas)", [KEY_TAB]],
 	["susp_up", "Subir suspensión (mantener)", [KEY_U]],
 	["susp_down", "Bajar suspensión (mantener)", [KEY_J]],
 	["susp_preset", "Suspensión baja / normal / alta", [KEY_I]],
@@ -51,11 +54,11 @@ const ACTIONS := [
 const GROUPS := [
 	["MOTOR Y CONDUCCIÓN", ["ignition", "accelerate", "brake", "reverse", "handbrake", "retarder"]],
 	["CAMBIO Y TRACCIÓN", ["shift_up", "shift_down", "neutral", "toggle_auto", "toggle_awd", "diff_lock", "toggle_range", "chains"]],
-	["CRUCERO", ["cruise", "cruise_up", "cruise_down", "limiter"]],
+	["CRUCERO Y LIMITADOR", ["cruise", "cruise_up", "cruise_down", "limiter", "limiter_road", "limiter_auto"]],
 	["SUSPENSIÓN NEUMÁTICA", ["susp_up", "susp_down", "susp_preset"]],
 	["LUCES Y ACCESORIOS", ["lights", "high_beam", "hazards", "beacon", "horn", "air_horn", "wipers"]],
 	["REMOLQUE Y CARGA", ["hitch", "load", "dump", "refuel", "repair"]],
-	["OTROS", ["flip", "reset", "legend", "music_next", "menu"]],
+	["OTROS", ["trip_computer", "flip", "reset", "legend", "music_next", "menu"]],
 ]
 
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
@@ -80,6 +83,11 @@ static var vol_music := 0.5
 # Juego
 static var default_auto := true          # caja automática al empezar
 static var difficulty := 1               # 0 relajado, 1 normal, 2 realista (consumo y daños)
+# Limitador y ordenador de a bordo (se recuerdan entre partidas)
+static var limiter_on := true
+static var limiter_auto := false
+static var limiter_kmh := 90.0
+static var computer_page := 0            # 0 cerrado, 1..4
 
 const BUS_ENGINE := "Motor"
 const BUS_SFX := "Efectos"
@@ -117,6 +125,7 @@ static func key_name(code: int) -> String:
 		KEY_PERIOD: return "."
 		KEY_MINUS: return "-"
 		KEY_EQUAL: return "+"
+		KEY_TAB: return "Tab"
 	return OS.get_keycode_string(code)
 
 static func _set_keys(action: String, keys: Array) -> void:
@@ -178,6 +187,10 @@ static func load_all() -> void:
 		vol_music = cfg.get_value("audio", "musica", vol_music)
 		default_auto = cfg.get_value("juego", "caja_auto", default_auto)
 		difficulty = cfg.get_value("juego", "dificultad", difficulty)
+		limiter_on = cfg.get_value("juego", "limitador", limiter_on)
+		limiter_auto = cfg.get_value("juego", "limitador_auto", limiter_auto)
+		limiter_kmh = cfg.get_value("juego", "limitador_kmh", limiter_kmh)
+		computer_page = cfg.get_value("juego", "ordenador", computer_page)
 	if cfg.get_value("video", "auto_resolucion_v2", false) != true:
 		_pick_resolution_for_screen()
 		save()
@@ -206,6 +219,10 @@ static func save() -> void:
 	cfg.set_value("audio", "musica", vol_music)
 	cfg.set_value("juego", "caja_auto", default_auto)
 	cfg.set_value("juego", "dificultad", difficulty)
+	cfg.set_value("juego", "limitador", limiter_on)
+	cfg.set_value("juego", "limitador_auto", limiter_auto)
+	cfg.set_value("juego", "limitador_kmh", limiter_kmh)
+	cfg.set_value("juego", "ordenador", computer_page)
 	cfg.save(PATH)
 
 ## Primera vez: elige la ventana más grande que quepa en la pantalla (en 4K, 2560×1440;

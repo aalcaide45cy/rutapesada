@@ -652,6 +652,8 @@ func _show_result(r: Dictionary) -> void:
 		var spent := int(trip.get("fines_total", 0)) + int(trip.get("fuel_cost", 0))
 		if float(trip.get("fuel_l", 0.0)) + float(trip.get("adblue_l", 0.0)) > 0.5:
 			lines.append("Repostado en ruta: %d L de gasóleo y %d L de AdBlue (−%s)" % [int(trip.fuel_l), int(trip.adblue_l), UiKit.money_text(int(trip.fuel_cost))])
+		if float(trip.get("trip_km", 0.0)) > 0.1:
+			lines.append("Ordenador de a bordo: %.1f km · media %d km/h · consumo medio %.1f L/100 · %d L del depósito" % [float(trip.trip_km), int(trip.get("avg_kmh", 0.0)), float(trip.get("l100", 0.0)), int(trip.get("tank_l", 0.0))])
 		var fl: Array = trip.get("fines", [])
 		if fl.is_empty():
 			lines.append("Sin multas. ¡Conducción ejemplar!")

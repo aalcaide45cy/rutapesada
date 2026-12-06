@@ -615,7 +615,8 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 	var engaged := gear != 1 and not shifting and engine_running
 
 	# Turbo: la presión sube con carga y vueltas, con retardo (más lento a pocas vueltas)
-	var boost_target := throttle * clampf((rpm - 750.0) / 550.0, 0.0, 1.0) if (engaged or gear == 1) else 0.0
+	# Sin carga (en vacío, acelerando en punto muerto) el turbo apenas sopla: la presión la da la carga
+	var boost_target := throttle * clampf((rpm - 750.0) / 550.0, 0.0, 1.0) * (1.0 if engaged else 0.2)
 	var spool := lerpf(0.5, 1.6, clampf((rpm - 800.0) / 900.0, 0.0, 1.0))
 	boost = move_toward(boost, boost_target, (spool if boost_target > boost else 1.1) * delta)
 	var torque_avail := (NA_SHARE + (1.0 - NA_SHARE) * boost)
