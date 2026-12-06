@@ -8,7 +8,7 @@ extends PanelContainer
 ## Cada pulsación pasa a la página siguiente; tras la última se cierra. La página se recuerda.
 
 const PAGES := ["VIAJE", "CONSUMO", "VEHÍCULO", "RUTA Y NORMAS"]
-const W := 330.0
+const W := 300.0
 
 var main: Node
 var page := 0                          # 0 = cerrado, 1..4
@@ -27,8 +27,8 @@ func _ready() -> void:
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_label.add_theme_font_override("normal_font", HudTheme.FONT)
 	_label.add_theme_font_override("bold_font", HudTheme.FONT_BOLD)
-	_label.add_theme_font_size_override("normal_font_size", 13)
-	_label.add_theme_font_size_override("bold_font_size", 13)
+	_label.add_theme_font_size_override("normal_font_size", 12)
+	_label.add_theme_font_size_override("bold_font_size", 12)
 	_label.add_theme_constant_override("table_h_separation", 14)
 	add_child(_label)
 	page = clampi(Settings.computer_page, 0, PAGES.size())
@@ -68,13 +68,22 @@ func _render() -> String:
 		3: rows = _vehicle()
 		4: rows = _route()
 	var head := "[color=#59adff][b]ORDENADOR DE A BORDO[/b][/color]   [color=#9da4ad]%d/%d · %s[/color]" % [page, PAGES.size(), PAGES[page - 1]]
-	var t := head + "\n[table=2]"
+	# Dos columnas de datos (cuatro celdas por fila) para que el panel sea bajo y no tape la guía
+	var t := head + "\n[table=4]"
+	var cells: Array = []
 	for r in rows:
-		if r.size() == 1:                  # subtítulo
-			t += "[cell][color=#ff9420][b]%s[/b][/color][/cell][cell] [/cell]" % r[0]
+		if r.size() == 1:                  # subtítulo: fila propia
+			if cells.size() % 4 != 0:
+				cells.append_array(["", ""])
+			cells.append_array(["[color=#ff9420][b]%s[/b][/color]" % r[0], "", "", ""])
 		else:
 			var col: String = r[2] if r.size() > 2 else "#eef0f2"
-			t += "[cell][color=#9da4ad]%s[/color][/cell][cell][color=%s][b]%s[/b][/color][/cell]" % [r[0], col, r[1]]
+			cells.append_array(["[color=#9da4ad]%s[/color]" % r[0], "[color=%s][b]%s[/b][/color]" % [col, r[1]]])
+	if cells.size() % 4 != 0:
+		cells.append_array(["", ""])
+	for i in cells.size():
+		var pad := "    " if i % 4 == 1 else ""   # separación entre las dos columnas
+		t += "[cell]%s%s[/cell]" % [cells[i], pad]
 	t += "[/table]\n[color=#626870]%s: página siguiente / cerrar[/color]" % Settings.keys_text("trip_computer")
 	return t
 
@@ -161,7 +170,7 @@ func _vehicle() -> Array:
 		["Ejes tractora (del · tras)", "%.1f · %.1f t" % [ax[1], ax[0]], _c(float(ax[0]) <= 13.0, false)],
 		["Suspensión", "%d %%" % int(tr.suspension_pct() * 100.0)],
 		["Tracción", "%s%s" % ["4x4" if tr.awd else "4x2", " · diferencial bloqueado" if tr.diff_lock else ""]],
-		["Averías", "motor %d · embrague %d · frenos %d · dif. %d · bajos %d %%" % [int(sys.dmg_engine), int(sys.dmg_clutch), int(sys.dmg_brakes), int(sys.dmg_diff), int(sys.dmg_chassis)], _c(sys.damage_total() < 5.0, sys.damage_total() < 40.0)],
+		["Averías", _worst(sys), _c(sys.damage_total() < 5.0, sys.damage_total() < 40.0)],
 	]
 	return rows
 
@@ -201,6 +210,16 @@ func _route() -> Array:
 		["Firme · neumáticos", "%s · %s" % [Tyres.SURFACES[main.surface].name, Tyres.TYPES[main.tyre].name.get_slice(" ", 0)]],
 		["Hora · exterior", "%s · %d °C%s" % [main.env.time_text(), int(main.env.ambient_c()), " · lluvia" if main.env.rain > 0.2 else ""]],
 	]
+
+static func _worst(sys: TruckSystems) -> String:
+	var parts := [["motor", sys.dmg_engine], ["embrague", sys.dmg_clutch], ["frenos", sys.dmg_brakes], ["diferencial", sys.dmg_diff], ["bajos", sys.dmg_chassis]]
+	var best: Array = parts[0]
+	for p in parts:
+		if float(p[1]) > float(best[1]):
+			best = p
+	if float(best[1]) < 1.0:
+		return "ninguna"
+	return "%s %d %%" % [best[0], int(best[1])] + ("  (+ otras)" if sys.damage_total() > float(best[1]) + 1.0 else "")
 
 static func _thousands(n: int) -> String:
 	var s := str(n)

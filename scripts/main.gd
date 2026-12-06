@@ -177,6 +177,13 @@ func _ready() -> void:
 		truck.awd = true
 	if "--low" in args:
 		truck.low_range = true
+	for a in args:     # capturas: abrir el ordenador en una página (--ordenador=1..4) y limitador automático
+		if a.begins_with("--ordenador="):
+			trip_pc.page = int(a.substr(12))
+			trip_pc.visible = trip_pc.page > 0
+	if "--lim-auto" in args:
+		sys.limiter_auto = true
+		sys.limiter_on = true
 	if "--features" in args:
 		add_child(load("res://tests/features_test.gd").new())
 	if "--flow" in args:
