@@ -1,6 +1,6 @@
 class_name WorldArt
 extends RefCounted
-## Decorado del mundo con sprites (arte generado con Higgsfield, original):
+## Decorado del mundo con sprites:
 ## cielo, montañas y colinas en parallax, terreno texturizado, estaciones, árboles y postes.
 ## Solo visual: no crea colisiones.
 

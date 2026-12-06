@@ -209,7 +209,7 @@ func build(pos: Vector2) -> void:
 	chassis.physics_material_override = Util.material(0.6)
 	add_child(chassis)
 	Util.add_box(chassis, Vector2(wb + 70.0, 20), Vector2(mid - 6.0, 2), Color.BLACK, false)     # bastidor
-	Util.add_box(chassis, Vector2(minf(140.0, wb * 0.8), 90), Vector2(wheel_x[1] - 16.0, -55), Color.BLACK, false)  # cabina + capó
+	cab_shape = Util.add_box(chassis, Vector2(minf(140.0, wb * 0.8), 90), Vector2(wheel_x[1] - 16.0, -55), Color.BLACK, false)  # cabina + capó
 	_draw_body()
 
 	for wx in wheel_x:
@@ -242,6 +242,16 @@ func build(pos: Vector2) -> void:
 		springs.append(s)
 		spring_anchors.append(chassis.to_local(s.global_position))
 		_bag_force.append(s.stiffness * 8.0)
+
+## La colisión de la cabina llega justo hasta el techo dibujado (y local del chasis).
+func fit_cab_top(roof_y: float) -> void:
+	if cab_shape == null or not (cab_shape.shape is RectangleShape2D):
+		return
+	var bottom: float = cab_shape.position.y + (cab_shape.shape as RectangleShape2D).size.y * 0.5
+	var r := RectangleShape2D.new()
+	r.size = Vector2((cab_shape.shape as RectangleShape2D).size.x, maxf(40.0, bottom - roof_y))
+	cab_shape.shape = r
+	cab_shape.position.y = bottom - r.size.y * 0.5
 
 func _draw_body() -> void:
 	var c := chassis
@@ -466,8 +476,13 @@ func shift_down() -> bool:
 func _shift_to(g: int) -> void:
 	if g < gear:
 		_up_block = 2.5                   # tras reducir, no vuelve a subir enseguida (no "caza" marchas)
+		if _esc_t > 0.0:
+			_esc_block = 12.0             # la subida por el corte no salió bien: dejarla un rato
+	var up := g > gear
 	gear = g
 	_after_shift()
+	if up:
+		shift_cooldown = 0.4              # al subir, la siguiente puede venir antes (en 1ª-4ª las vueltas suben muy rápido)
 
 func _after_shift() -> void:
 	shift_timer = shift_time
@@ -615,7 +630,8 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 	var engaged := gear != 1 and not shifting and engine_running
 
 	# Turbo: la presión sube con carga y vueltas, con retardo (más lento a pocas vueltas)
-	var boost_target := throttle * clampf((rpm - 750.0) / 550.0, 0.0, 1.0) if (engaged or gear == 1) else 0.0
+	# Sin carga (en vacío, acelerando en punto muerto) el turbo apenas sopla: la presión la da la carga
+	var boost_target := throttle * clampf((rpm - 750.0) / 550.0, 0.0, 1.0) * (1.0 if engaged else 0.2)
 	var spool := lerpf(0.5, 1.6, clampf((rpm - 800.0) / 900.0, 0.0, 1.0))
 	boost = move_toward(boost, boost_target, (spool if boost_target > boost else 1.1) * delta)
 	var torque_avail := (NA_SHARE + (1.0 - NA_SHARE) * boost)
@@ -783,10 +799,16 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 ## Cambio automatizado: decide por la velocidad real (no por la rueda que patina),
 ## salta marchas cuando va ligero y reduce antes si la cuesta puede con él.
 var _up_block := 0.0
+var _redline_t := 0.0                 # tiempo seguido con el motor en el regulador
+var _esc_t := 0.0                     # ventana tras una subida por el corte
+var _esc_block := 0.0
+var cab_shape: CollisionShape2D
 
 func _auto_shift(v: float, throttle: float, delta: float) -> void:
 	shift_cooldown = maxf(0.0, shift_cooldown - delta)
 	_up_block = maxf(0.0, _up_block - delta)
+	_esc_block = maxf(0.0, _esc_block - delta)
+	_esc_t = maxf(0.0, _esc_t - delta)
 	if not auto_gearbox or gear < 2 or shift_timer > 0.0:
 		return
 	var ground := maxf(0.0, v) / WHEEL_R
@@ -818,6 +840,29 @@ func _auto_shift(v: float, throttle: float, delta: float) -> void:
 				_shift_to(g)
 		return
 	var rpm_now := _rpm_for(gear, ground)
+	# Motor clavado en el regulador (a fondo, cuesta suave o ruedas patinando): un conductor sube ya.
+	# Solo si la marcha siguiente empuja al menos lo mismo (en el corte el par cae), así no caza marchas.
+	# Con la reductora (obstáculos, rampas brutales) o casi parado no: ahí el conductor va en corta a propósito
+	if throttle > 0.05 and rpm > RED_RPM and gear < gears.size() - 1 and not low_range and v > 60.0 and _esc_block <= 0.0:
+		_redline_t += delta
+	else:
+		_redline_t = 0.0
+	if _redline_t > 0.4:
+		# Lo que quedará tras el corte de par del cambio: en una rampa fuerte no compensa (se iría para atrás)
+		# Fuerza que pide la cuesta, medida (lo que empuja ahora menos lo que acelera): más fiable que la
+		# inclinación del chasis, que cabecea
+		var turbo_k := NA_SHARE + (1.0 - NA_SHARE) * boost
+		var need0 := maxf(0.0, _force_for(gear, rpm) * throttle * turbo_k - train_mass * accel_f)
+		var v_aft := maxf(0.0, v) - maxf(0.0, need0 / train_mass) * shift_time
+		var r_next := _rpm_for(gear + 1, maxf(0.0, v_aft) / WHEEL_R)
+		var pulls := _force_for(gear + 1, r_next) * turbo_k > need0 * 1.2 + train_mass * 8.0
+		var slipping := absf(wheel_spin()) > ground * 1.15 + 0.5
+		if r_next > DOWN_RPM + 200.0 and pulls and (slipping or _force_for(gear + 1, r_next) >= _force_for(gear, rpm) * 0.95):
+			_redline_t = 0.0
+			_up_block = 0.0
+			_esc_t = 3.0                  # si en 3 s tiene que volver a reducir, no insistir en un rato
+			_shift_to(gear + 1)
+			return
 	var need := _force_needed(v)
 	var up_at := lerpf(UP_RPM_ECO, UP_RPM, clampf((throttle - 0.3) / 0.6, 0.0, 1.0))
 	# Un conductor no sube de marcha despacio si el camión está perdiendo velocidad (cuesta, montículo)

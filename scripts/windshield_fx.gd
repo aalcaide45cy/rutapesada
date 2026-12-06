@@ -137,6 +137,8 @@ func _update_wipers(delta: float) -> void:
 			_pause = PAUSE_INT if mode == 1 else 0.0
 	elif mode > 0:
 		_pause -= delta
+		if mode >= 2:
+			_pause = 0.0                    # al pasar a rápido no espera la pausa del intermitente
 		if _pause <= 0.0:
 			phase = 0.0
 	# Barrido: limpia las celdas entre el ángulo anterior y el actual de cada escobilla

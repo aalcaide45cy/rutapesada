@@ -105,11 +105,15 @@ func save() -> void:
 		f.store_string(JSON.stringify(data, "\t"))
 	changed.emit()
 
-## Guardar desde la pausa en la ranura elegida. Si hay un encargo en curso se guarda también:
-## al cargar, el encargo vuelve a empezar desde el pórtico de carga (con el mismo pedido y plazo).
-func save_to_slot(n: int) -> void:
+## Guardar desde la pausa en la ranura elegida. Si hay un encargo en curso se guarda también, con la
+## foto de main.job_snapshot(): al cargar se sigue donde se dejó (posición, carga, depósitos, multas, plazo).
+func save_to_slot(n: int, snap: Dictionary = {}) -> void:
 	slot = n
 	data.pending_job = current_job.duplicate(true) if not current_job.is_empty() else {}
+	if not data.pending_job.is_empty():
+		data.pending_job.erase("resume")
+		if not snap.is_empty():
+			data.pending_job["resume"] = snap     # al cargar se sigue en el mismo punto
 	save()
 
 ## Encargo que estaba en curso al guardar (vacío si no había).
@@ -296,11 +300,11 @@ func finish_job(res: Dictionary) -> Dictionary:
 			var late := float(res.get("seconds", 0)) - limit
 			var lp := int(minf(job.reward * 0.5, job.reward * 0.004 * late))
 			penalty += lp
-			notes.append("Retraso de %d s" % int(late))
+			notes.append("Entrega fuera de plazo (%s de %s, retraso %s): −%s del pago" % [UiKit.time_text(float(res.get("seconds", 0))), UiKit.time_text(limit), UiKit.time_text(late), UiKit.money_text(lp)])
 		elif limit > 0.0 and frac >= 0.99:
 			var bonus := int(job.reward * 0.15)
 			pay += bonus
-			notes.append("Entrega a tiempo: +15 %")
+			notes.append("Entrega a tiempo (%s de %s): +15 %% (+%s)" % [UiKit.time_text(float(res.get("seconds", 0))), UiKit.time_text(limit), UiKit.money_text(bonus)])
 	var net := pay - penalty
 	data.money = money() + net
 	data.earned = int(data.get("earned", 0)) + maxi(0, net)
@@ -319,6 +323,21 @@ func finish_job(res: Dictionary) -> Dictionary:
 	if not t.is_empty():
 		t.km = float(t.get("km", 0.0)) + float(res.get("km", 0.0))
 		t.damage = clampf(float(t.get("damage", 0.0)) + float(res.get("damage", 0.0)), 0.0, 100.0)
+		var stt: Dictionary = res.get("state", {})
+		if not stt.is_empty():
+			t.fuel = float(stt.get("fuel", 1.0))
+			t.adblue = float(stt.get("adblue", 1.0))
+			t.dmg = stt.get("dmg", {})
+			var tot := 0.0
+			for k in t.dmg:
+				tot += float(t.dmg[k])
+			t.damage = clampf(tot * 0.5, 0.0, 100.0)     # lo que cobra el taller de la base
+		# Consumo medio histórico del camión (ordenador de a bordo y concesionario)
+		var trip: Dictionary = res.get("trip", {})
+		var tkm := float(trip.get("trip_km", 0.0))
+		if tkm > 0.1:
+			t.cons_km = float(t.get("cons_km", 0.0)) + tkm
+			t.cons_l = float(t.get("cons_l", 0.0)) + float(trip.get("l100", 0.0)) * tkm / 100.0
 	# El encargo hecho sale del tablón y entra otro
 	JobBoard.complete(data, job)
 	current_job = {}
@@ -338,5 +357,6 @@ func repair(id: String) -> String:
 		return "No tienes dinero suficiente"
 	data.money = money() - c
 	data.owned[id].damage = 0.0
+	data.owned[id].erase("dmg")
 	save()
 	return ""

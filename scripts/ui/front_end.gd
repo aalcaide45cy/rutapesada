@@ -211,7 +211,7 @@ func _open_options() -> void:
 
 func _load_and_go(n: int) -> void:
 	if Game.load_slot(n):
-		# Si se guardó a mitad de un encargo, se retoma (desde el pórtico de carga)
+		# Si se guardó a mitad de un encargo, se retoma donde se dejó
 		var pj := Game.pending_job()
 		if not pj.is_empty():
 			Game.start_job(pj)
@@ -318,7 +318,7 @@ func _show_credits() -> void:
 	txt.add_theme_font_override("bold_font", HudTheme.FONT_BOLD)
 	txt.add_theme_font_size_override("normal_font_size", 18)
 	txt.add_theme_font_size_override("bold_font_size", 18)
-	txt.text = "[b]Ruta Pesada[/b] — juego original.\n\n[b]Diseño y dirección:[/b] Alfonso Alcaide Cornejo\n[b]Programación:[/b] Claude (Anthropic)\n[b]Arte de camiones, paisajes y sonido de motor:[/b] generado con Higgsfield\n[b]Motor:[/b] Godot Engine (licencia MIT)\n[b]Tipografía:[/b] Barlow Semi Condensed (SIL Open Font License 1.1)\n\nTodas las marcas y modelos de camión son ficticios."
+	txt.text = "[b]Ruta Pesada[/b]\n\nCreado por [b]Alfonso Alcaide Cornejo[/b]\n\nTodas las marcas y modelos de camión son ficticios."
 	vb.add_child(txt)
 	var back := UiKit.button("Volver", _show_menu, 20)
 	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN

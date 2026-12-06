@@ -1,7 +1,7 @@
 class_name HudTheme
 extends RefCounted
 ## Tipografías y colores comunes del HUD (cuadro de instrumentos, paneles y avisos).
-## Barlow Semi Condensed tiene licencia SIL OFL 1.1 (ver fonts/): se pueden vender con el juego.
+## Tipografía Barlow Semi Condensed (licencia en licencias.txt).
 
 const FONT := preload("res://fonts/BarlowSemiCondensed-Medium.ttf")
 const FONT_SEMI := preload("res://fonts/BarlowSemiCondensed-SemiBold.ttf")

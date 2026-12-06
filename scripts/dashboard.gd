@@ -23,6 +23,10 @@ var env: WorldEnv
 var hitched := true
 var trailer_load := 0.0
 var blink := 0.0
+## Presión de turbo a plena carga (bar relativos): un diésel de camión moderno sopla 2,2-2,5 bar;
+## la zona roja (sobrepresión, 2,7) no se alcanza funcionando bien.
+const TURBO_FULL_BAR := 2.3
+var trip_pc: TripComputer             # páginas del ordenador de a bordo (Tab) en la pantalla central
 var speed_limit := 0                  # límite del tramo (marca roja en el velocímetro)
 
 # Agujas con inercia (como las de verdad) y autotest al dar contacto
@@ -64,7 +68,7 @@ func _process(delta: float) -> void:
 		"fuel": sys.fuel / sys.fuel_max if powered else 0.0,
 		"temp": sys.coolant if powered else 40.0,
 		"adblue": sys.adblue / TruckSystems.ADBLUE_MAX if powered else 0.0,
-		"boost": truck.boost * 2.4 if truck.engine_running else 0.0,
+		"boost": truck.boost * TURBO_FULL_BAR if truck.engine_running else 0.0,
 		"oilp": sys.oil_bar if powered else 0.0,
 		"oilc": maxf(40.0, sys.oil_c) if powered else 40.0,
 		"volts": sys.volts if powered else 16.0,
@@ -81,7 +85,7 @@ func _process(delta: float) -> void:
 		targets["fuel"] = maxf(targets["fuel"], k)
 		targets["temp"] = maxf(targets["temp"], 40.0 + k * 80.0)
 		targets["adblue"] = maxf(targets["adblue"], k)
-		for key2 in [["boost", 2.5], ["oilp", 6.0], ["oilc", 150.0], ["volts", 32.0], ["brk", 600.0], ["gbox", 150.0], ["lph", 120.0], ["susp", 10.0]]:
+		for key2 in [["boost", 3.0], ["oilp", 6.0], ["oilc", 150.0], ["volts", 32.0], ["brk", 600.0], ["gbox", 150.0], ["lph", 120.0], ["susp", 10.0]]:
 			targets[key2[0]] = maxf(targets[key2[0]], k * key2[1])
 	for key in _n:
 		var speed := 9.0 if key in ["rpm", "kmh", "boost"] else 3.0
@@ -231,9 +235,9 @@ func _wings(ox: float, powered: bool) -> void:
 		return
 	var col := TICK if powered else OFF
 	var left := [
-		["TURBO", "bar", "boost", 0.0, 2.5, ["0", "2.5"], [[2.2, 2.5, RED]]],
+		["TURBO", "bar", "boost", 0.0, 3.0, ["0", "3"], [[2.7, 3.0, RED]]],
 		["ACEITE", "bar", "oilp", 0.0, 6.0, ["0", "6"], [[0.0, 0.9, RED]]],
-		["ACEITE", "°C", "oilc", 40.0, 150.0, ["40", "150"], [[125.0, 150.0, RED]]],
+		["ACEITE", "°C", "oilc", 40.0, 150.0, ["40", "150"], [[130.0, 150.0, RED]]],
 		["BATERÍA", "V", "volts", 16.0, 32.0, ["16", "32"], [[16.0, 24.0, RED]]],
 	]
 	var right := [
@@ -451,6 +455,9 @@ func _display(r: Rect2, powered: bool) -> void:
 	if env and env.rain > 0.1:
 		_text(Vector2(x0 + rw * 0.5, y0 + 11), "NIEVE" if env.snow else "LLUVIA", 10, HudTheme.INFO, HudTheme.FONT_SEMI)
 	draw_line(Vector2(x0 + 6, y0 + 22), Vector2(x0 + rw - 6, y0 + 22), Color(1, 1, 1, 0.1), 1.0)
+	if trip_pc and trip_pc.page > 0 and _susp_popup <= 0.0:
+		_computer_page(r)
+		return
 
 	# Marcha: recuadro con modo (A/M), número grande e indicadores de rango
 	var gb := Rect2(Vector2(x0 + 8, y0 + 28), Vector2(70, 62))
@@ -491,7 +498,9 @@ func _display(r: Rect2, powered: bool) -> void:
 		cr = "SUSP %s  máx %d" % ["▲" if truck.susp_target > Truck.SUSP_HIGH_FROM or truck.susp_len > Truck.SUSP_HIGH_FROM else "▼", int(truck.susp_speed_limit())]
 		cr_col = AMB
 	elif sys.limiter_on:
-		cr = "LIM %d" % int(sys.limiter_kmh)
+		cr = ("LIM AUTO %d" if sys.limiter_auto else "LIM %d") % int(sys.limiter_kmh)
+		if sys.limiter_auto:
+			cr_col = HudTheme.INFO
 	_text_l(Vector2(x0 + 86, y0 + 87), cr, 11, cr_col, HudTheme.FONT_SEMI)
 	if truck.retarder > 0:
 		var rt: String = ["", "ESC", "RET 2", "RET 3"][truck.retarder]
@@ -531,6 +540,47 @@ func _display(r: Rect2, powered: bool) -> void:
 		_text_l(Vector2(x0 + 9, ly + lh * 3 + 2), warn, 11, AMB, HudTheme.FONT_SEMI)
 	else:
 		_row(Vector2(x0 + 9, ly + lh * 3 + 2), "Aceite · Bat.", "%.1f bar · %.1f V" % [sys.oil_bar, sys.volts], dim)
+
+## Página del ordenador de a bordo: marcha y velocidad en pequeño arriba y 7 datos.
+func _computer_page(r: Rect2) -> void:
+	var x0 := r.position.x
+	var y0 := r.position.y
+	var rw := r.size.x
+	var ink := HudTheme.INK
+	var dim := HudTheme.INK_DIM
+	# Cabecera compacta: marcha (con A/M), crucero/limitador y velocidad
+	var gb := Rect2(Vector2(x0 + 8, y0 + 27), Vector2(50, 24))
+	var gsb := StyleBoxFlat.new()
+	gsb.bg_color = Color(0.07, 0.075, 0.085).lerp(Color(0.25, 0.2, 0.1), _gear_flash / 0.35 * 0.6)
+	gsb.set_corner_radius_all(4)
+	gsb.border_color = Color(1, 1, 1, 0.12)
+	gsb.set_border_width_all(1)
+	draw_style_box(gsb, gb)
+	draw_rect(Rect2(gb.position + Vector2(3, 5), Vector2(13, 13)), HudTheme.ACCENT if truck.auto_gearbox else HudTheme.INFO)
+	_text(gb.position + Vector2(9.5, 11.6), "A" if truck.auto_gearbox else "M", 11, Color(0.05, 0.05, 0.05), HudTheme.FONT_BOLD)
+	var gtxt: String = truck.gear_names[truck.gear]
+	_text(gb.position + Vector2(33, 12), gtxt + ("L" if truck.low_range else ""), 17, ink if truck.shift_timer <= 0.0 else Color(ink, 0.45), HudTheme.FONT_BOLD)
+	var kmh := absf(truck.speed()) / TruckSystems.PX_PER_KMH
+	_text_r(Vector2(x0 + rw - 34, y0 + 46), "%d" % int(round(kmh)), 22, ink, HudTheme.FONT_BOLD)
+	_text_l(Vector2(x0 + rw - 32, y0 + 46), "km/h", 9, dim)
+	var cr := ""
+	var cr_col := dim
+	if sys.cruise_on:
+		cr = "CRU %d" % int(sys.cruise_kmh)
+		cr_col = GRN
+	elif sys.limiter_on:
+		cr = ("LIM A%d" if sys.limiter_auto else "LIM %d") % int(sys.limiter_kmh)
+		cr_col = HudTheme.INFO if sys.limiter_auto else dim
+	_text(Vector2(x0 + rw * 0.5 + 2, y0 + 39), cr, 10, cr_col, HudTheme.FONT_SEMI)
+	# Título de la página con su número
+	draw_rect(Rect2(Vector2(x0 + 6, y0 + 56), Vector2(rw - 12, 15)), Color(1, 0.58, 0.12, 0.14))
+	_text_l(Vector2(x0 + 10, y0 + 67.5), TripComputer.PAGES[trip_pc.page], 11, HudTheme.ACCENT, HudTheme.FONT_BOLD)
+	_text_r(Vector2(x0 + rw - 10, y0 + 67.5), "%d/%d  %s" % [trip_pc.page, TripComputer.PAGES.size() - 1, Settings.keys_text("trip_computer")], 9, dim, HudTheme.FONT)
+	var ly := y0 + 84.0
+	for row in trip_pc.rows():
+		_text_l(Vector2(x0 + 9, ly), row[0], 10.5, dim)
+		_text_r(Vector2(x0 + rw - 9, ly), row[1], 11.5, row[2], HudTheme.FONT_SEMI)
+		ly += 12.6
 
 func _row(p: Vector2, label: String, value: String, col: Color) -> void:
 	_text_l(p, label, 11, HudTheme.INK_DIM)

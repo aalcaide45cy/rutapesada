@@ -15,8 +15,8 @@ const RIDGE_W := 170.0         # lomo central de roca: solo lo tocan los bajos (
 var ridge_h := 36.0            # no las ruedas. Con la suspensión normal o baja roza; con la alta pasa.
 var ridges: Array[StaticBody2D] = []
 var _ridge_off := false        # true: suspensión alta, los bajos no tocan el lomo
-const BRIDGE_CLEAR := 158.5    # px libres bajo el tablero (3,96 m): la cabina mide 161 px con la suspensión normal
-                               # y 155 con la baja (Truck.SUSP_LOW_MIN = 40): solo pasa bajándola
+const BRIDGE_CLEAR := 152.0    # px libres bajo el tablero (3,80 m). El remolque mide 138 (156 con la suspensión alta);
+                               # las cabinas, según el dibujo, 100-164: las más altas bajan la suspensión (mín. 40) y la más alta no cabe
 const BRIDGE_W := 150.0
 
 var main: Node
@@ -144,6 +144,9 @@ func _build_ridge(cx: float) -> void:
 		Util.add_poly(body, blob, shade, 1 + (k % 2))
 		Util.add_poly(body, Util.circle_points(r * 0.3, 5, c + Vector2(-r * 0.3, -r * 0.35)), shade.lightened(0.18), 2 + (k % 2))
 
+static func clear_text() -> String:
+	return ("%.2f m" % (BRIDGE_CLEAR / 40.0)).replace(".", ",")
+
 func _build_bridge(cx: float) -> void:
 	bridges.append(cx)
 	var gy := _ground(cx)
@@ -179,14 +182,14 @@ func _build_bridge(cx: float) -> void:
 		Util.add_poly(body, PackedVector2Array([Vector2(x - 6, gy - BRIDGE_CLEAR - 4), Vector2(x + 4, gy - BRIDGE_CLEAR - 4),
 			Vector2(x + 10, gy - BRIDGE_CLEAR - 14), Vector2(x, gy - BRIDGE_CLEAR - 14)]), Color(0.1, 0.1, 0.1) if i % 2 else Color(1.0, 0.8, 0.1), 4)
 	var lbl := Label.new()
-	lbl.text = "3,9 m"
+	lbl.text = clear_text()
 	lbl.add_theme_font_override("font", HudTheme.FONT_BOLD)
 	lbl.add_theme_font_size_override("font_size", 20)
 	lbl.add_theme_color_override("font_color", Color(0.1, 0.1, 0.1))
 	lbl.position = Vector2(cx - 24, gy - BRIDGE_CLEAR - deck_h + 8)
 	lbl.z_index = 5
 	body.add_child(lbl)
-	_sign(cx - 560.0, "GÁLIBO 3,9 m\nBAJA LA SUSP.", Color(1.0, 1.0, 1.0), true)
+	_sign(cx - 560.0, "GÁLIBO\n%s" % clear_text(), Color(1.0, 1.0, 1.0), true)
 
 ## Señal de aviso en un poste.
 func _sign(x: float, text: String, col: Color, round := false) -> void:
@@ -301,5 +304,5 @@ func update(delta: float) -> void:
 		if main.audio:
 			main.audio.gear_clunk()
 			main.audio.air_hiss(0.4)
-		main.show_msg("¡Golpe contra el puente! Gálibo 3,9 m: baja la suspensión (%s)" % Settings.keys_text("susp_down"))
+		main.show_msg("¡Golpe contra el puente! Gálibo %s: baja la suspensión (%s)" % [clear_text(), Settings.keys_text("susp_down")])
 	_was_touching_bridge = touching_bridge
