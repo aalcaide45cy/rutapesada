@@ -114,6 +114,7 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
 | E | Bascular (mantener) |
 | F | Repostar (mantener, en la gasolinera, parado, con el motor apagado y el freno de mano) |
 | 1 | Reparar (gasolinera) |
+| 2 | Asistencia en carretera: llega en 15 s, echa gasóleo hasta 1/4 y hace un apaño (arregla el 25 % de las averías) |
 
 **Otros**
 
@@ -163,6 +164,10 @@ testigo PRECAL.), **K** otra vez (arranca), espera a que los calderines pasen de
   rodadura, aire e inercia) a 200 g/kWh. Ralentí ≈ 2 L/h, 0 L/h en retención sin acelerar, ≈ 35 L/100 cargado en llano
   y más de 100 subiendo. El depósito baja con el tiempo comprimido de la ruta (como el tacógrafo).
 - Repostar: para junto al surtidor y apaga el motor (K): el freno de estacionamiento se echa solo. Mantén F hasta el 100 %.
+- El depósito, el AdBlue y las averías siguen de un encargo al siguiente (si lo dejas seco, empieza seco).
+- Guardar a mitad de encargo (pausa → Guardar): al cargar sigues en el mismo punto, con la carga, multas y plazo.
+- Puente de gálibo (3,80 m): choca lo que se ve; la guía dice si tu camión cabe o tiene que bajar la suspensión.
+- Trucos para probar (pestaña Trucos en la base y en la pausa): se quitan con `Cheats.ENABLED = false` en `scripts/cheats.gd`.
 - Ordenador de a bordo (Tab), integrado en la pantalla central del cuadro: distancia, tiempos, velocidad media y máxima, consumo instantáneo y medio, autonomía,
   llegada estimada, AdBlue, conducción eficiente, temperaturas y presiones, pesos por eje, averías, límites, radares,
   limitador, tacógrafo, próximas paradas y multas.

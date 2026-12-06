@@ -28,15 +28,20 @@ const RED := Color(1.0, 0.1, 0.06)
 const WHITE := Color(1.0, 0.96, 0.86)
 const BEAM_COL := Color(1.0, 0.94, 0.8)
 
+## Los brillos (halos, haces, manchas) son sprites aditivos en una capa propia que sigue a la cámara:
+## así no los oscurece la luz de la noche (CanvasModulate) y no dependen del límite de luces 2D del
+## renderizador de compatibilidad (con más de ~15 luces por objeto, las últimas no se pintaban).
 var lamps := {}        # nombre -> Array[Polygon2D] (cristales)
-var glows := {}        # nombre -> Array[PointLight2D] (halos cortos)
-var beam: PointLight2D           # cruce: cono hacia el suelo
-var beam_far: PointLight2D       # largas
-var pool: PointLight2D           # mancha de luz en la carretera
-var flare: PointLight2D          # destello horizontal del faro (se ve de frente/lado)
-var beacon_light: PointLight2D   # luz del rotativo sobre el techo y alrededores
-var beacon_flare: PointLight2D
-var tail_glow: PointLight2D      # reflejo rojo de los pilotos traseros en el suelo
+var glows := {}        # nombre -> Array[Sprite2D] (halos cortos)
+var beam: Sprite2D               # cruce: cono hacia el suelo
+var beam_far: Sprite2D           # largas
+var pool: Sprite2D               # mancha de luz en la carretera
+var flare: Sprite2D              # destello horizontal del faro
+var beacon_light: Sprite2D       # brillo del rotativo sobre el techo
+var beacon_flare: Sprite2D
+var tail_glow: Sprite2D          # reflejo rojo de los pilotos traseros en el suelo
+var fx_layer: CanvasLayer
+var _add_mat: CanvasItemMaterial
 var TRUCK_POS := TRUCK
 var hide_off := false            # camiones con dibujo: el cristal apagado no se pinta (ya está en el dibujo)
 
@@ -118,15 +123,33 @@ static func _streak_tex() -> Texture2D:
 	return t
 
 # ---------------------------------------------------------------- montaje
-func _light(body: Node2D, tex: Texture2D, pos: Vector2, col: Color, scale := 1.0) -> PointLight2D:
-	var l := PointLight2D.new()
-	l.texture = tex
-	l.texture_scale = scale
-	l.color = col
-	l.energy = 0.0
-	l.position = pos
-	body.add_child(l)
-	return l
+func _light(body: Node2D, tex: Texture2D, pos: Vector2, col: Color, scale := 1.0, rot := 0.0) -> Sprite2D:
+	if fx_layer == null:
+		fx_layer = CanvasLayer.new()
+		fx_layer.layer = 1                     # encima del mundo, debajo del parabrisas y del cuadro
+		fx_layer.follow_viewport_enabled = true
+		body.get_parent().add_child(fx_layer)
+		_add_mat = CanvasItemMaterial.new()
+		_add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	var sp := Sprite2D.new()
+	sp.texture = tex
+	sp.material = _add_mat
+	sp.scale = Vector2(scale, scale)
+	sp.self_modulate = Color(col, 0.0)
+	sp.visible = false
+	fx_layer.add_child(sp)
+	var rt := RemoteTransform2D.new()
+	rt.position = pos
+	rt.rotation = rot
+	rt.update_scale = false
+	body.add_child(rt)
+	rt.remote_path = rt.get_path_to(sp)
+	return sp
+
+## Intensidad de un brillo (0 = apagado).
+static func _e(sp: Sprite2D, v: float) -> void:
+	sp.self_modulate.a = clampf(v, 0.0, 1.0)
+	sp.visible = v > 0.01
 
 ## Cristal: rectángulo redondeado pequeño + halo corto. radius = tamaño del halo (px).
 func _lamp(body: Node2D, key: String, pos: Vector2, size: Vector2, col: Color, radius := 9.0) -> void:
@@ -177,42 +200,40 @@ func build(chassis: RigidBody2D, trailer_frame: RigidBody2D, truck_pos: Dictiona
 	for m in TRAILER.markers:
 		_lamp(trailer_frame, "t_marker", m, Vector2(4, 3), AMBER, 4.0)
 	# Haz de cruce: cono que sale del faro y baja hasta la calzada (el suelo está ~60 px por debajo)
-	beam = _light(chassis, _cone_tex("dip", 0.42, 1.3), P.head, BEAM_COL, 1.0)
+	beam = _light(chassis, _cone_tex("dip", 0.42, 1.3), P.head, BEAM_COL, 1.0, deg_to_rad(8.0))
 	beam.offset = Vector2(128, 0)         # el vértice del cono queda en el faro
 	beam.scale = Vector2(1.9, 1.15)
-	beam.rotation = deg_to_rad(8.0)
 	# Largas: más largo, más estrecho y casi horizontal
-	beam_far = _light(chassis, _cone_tex("far", 0.3, 1.0), P.head, Color(0.95, 0.97, 1.0), 1.0)
+	beam_far = _light(chassis, _cone_tex("far", 0.3, 1.0), P.head, Color(0.95, 0.97, 1.0), 1.0, deg_to_rad(2.5))
 	beam_far.offset = Vector2(128, 0)
 	beam_far.scale = Vector2(3.6, 1.2)
-	beam_far.rotation = deg_to_rad(2.5)
 	# Mancha en el asfalto delante del camión
 	var ground_y := 60.0                 # la calzada queda ~62 px por debajo del origen del chasis
-	pool = _light(chassis, _pool_tex(), Vector2(P.head.x + 210.0, ground_y), BEAM_COL, 1.0)
-	pool.scale = Vector2(1.7, 0.7)
+	pool = _light(chassis, _pool_tex(), Vector2(P.head.x + 300.0, ground_y), BEAM_COL, 1.0)
+	pool.scale = Vector2(1.5, 0.6)
 	flare = _light(chassis, _streak_tex(), P.head + Vector2(2, 0), WHITE, 1.0)
 	flare.scale = Vector2(0.55, 0.7)
 	beacon_light = _light(chassis, _halo_tex(), P.beacon, AMBER, 2.2)
 	beacon_flare = _light(chassis, _streak_tex(), P.beacon, AMBER, 1.0)
 	beacon_flare.scale = Vector2(0.9, 0.6)
-	tail_glow = _light(trailer_frame, _pool_tex(), TRAILER.rear_red + Vector2(-60, 28), RED, 1.0)
-	tail_glow.scale = Vector2(-0.6, 0.35)
+	tail_glow = _light(trailer_frame, _pool_tex(), TRAILER.rear_red + Vector2(-62, 46), RED, 1.0)
+	tail_glow.scale = Vector2(-0.45, 0.3)
 
 func _lamp_set(key: String, on: bool, energy := 1.0) -> void:
 	if not lamps.has(key):
 		return
-	var col: Color = glows[key][0].color
+	var col: Color = Color(glows[key][0].self_modulate, 1.0)
 	for p in lamps[key]:
 		p.color = col.lightened(0.35) if on else _off_color(key, col)
 	for l in glows[key]:
-		l.energy = energy if on else 0.0
+		_e(l, energy if on else 0.0)
 
 ## dark = es de noche (las luces iluminan más).
 func update(sys: TruckSystems, truck: Truck, hitched: bool, dark: bool, t: float) -> void:
 	var pos_on := sys.lights_mode >= 1
 	var dipped := sys.lights_mode == 2
 	var high := dipped and sys.high_beam
-	var k := 1.0 if dark else 0.45
+	var k := 0.55 if dark else 0.3
 	_lamp_set("head", pos_on, k * (1.6 if dipped else 0.55))
 	_lamp_set("marker_cab", pos_on, k * 1.1)
 	var ind := sys.blink_on and (sys.indicator != 0 or sys.hazards)
@@ -227,19 +248,19 @@ func update(sys: TruckSystems, truck: Truck, hitched: bool, dark: bool, t: float
 	var ph := fmod(t / 0.6, 1.0)
 	var flash := pow(maxf(0.0, cos(ph * TAU)), 6.0) if sys.beacon else 0.0
 	_lamp_set("beacon", sys.beacon, 0.4 + 1.4 * flash)
-	beacon_light.energy = flash * (1.1 if dark else 0.45)
-	beacon_flare.energy = flash * (1.6 if dark else 0.7)
+	_e(beacon_light, flash * (0.8 if dark else 0.45))
+	_e(beacon_flare, flash * (0.9 if dark else 0.6))
 	beacon_flare.scale.x = 0.9 * (0.3 + 0.7 * absf(sin(ph * TAU)))
 	# Faros
-	beam.energy = (0.85 if dark else 0.12) if dipped else 0.0
-	beam_far.energy = (0.75 if dark else 0.08) if high else 0.0
-	pool.energy = (0.9 if dark else 0.1) * (1.25 if high else 1.0) if dipped else 0.0
-	pool.scale = Vector2(2.4 if high else 1.7, 0.7)
-	flare.energy = (0.9 if dark else 0.3) * (1.4 if high else 1.0) if dipped else 0.0
+	_e(beam, (0.42 if dark else 0.06) if dipped else 0.0)
+	_e(beam_far, (0.34 if dark else 0.04) if high else 0.0)
+	_e(pool, ((0.5 if dark else 0.05) * (1.25 if high else 1.0)) if dipped else 0.0)
+	pool.scale = Vector2(2.1 if high else 1.5, 0.6)
+	_e(flare, ((0.7 if dark else 0.3) * (1.3 if high else 1.0)) if dipped else 0.0)
 	# Remolque (solo con la conexión eléctrica del enganche)
 	var tail_on := hitched and (pos_on or truck.braking)
 	_lamp_set("t_rear_red", tail_on, k * (2.0 if truck.braking else 0.9))
-	tail_glow.energy = ((0.7 if truck.braking else 0.3) * (1.0 if dark else 0.0)) if tail_on else 0.0
+	_e(tail_glow, ((0.5 if truck.braking else 0.22) * (1.0 if dark else 0.0)) if tail_on else 0.0)
 	_lamp_set("t_rear_ind", hitched and ind, k * 1.5)
 	_lamp_set("t_reverse", hitched and rev, k * 1.4)
 	_lamp_set("t_marker", hitched and pos_on, k * 1.0)

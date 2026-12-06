@@ -19,7 +19,11 @@ func _physics_process(delta):
 		elif c is CollisionPolygon2D:
 			for p in c.polygon:
 				top = minf(top, tr.chassis.to_global(p).y)
+	if m.spec.is_empty():
+		print("GALIBO hace falta --truck=<id>")
+		get_tree().quit()
+		return
 	var roof: Vector2 = tr.chassis.to_global(m._light_pos.markers[1] - Vector2(0, 6.0 * TruckDB.scale_of(m.spec)))
 	var bed_top: float = m.trailer.bed.to_global(Vector2(Trailer.BED_LEN * 0.5, -81.0)).y
-	print("GALIBO susp=%.0f cabina_colision=%.1f cabina_dibujo=%.1f remolque=%.1f" % [tr.susp_len, gy - top, gy - roof.y, m.height_at(m.trailer.bed.global_position.x) - bed_top])
+	print("GALIBO susp=%.0f cabina_colision=%.1f luces_techo=%.1f remolque=%.1f" % [tr.susp_len, gy - top, gy - roof.y, m.height_at(m.trailer.bed.global_position.x) - bed_top])
 	get_tree().quit()

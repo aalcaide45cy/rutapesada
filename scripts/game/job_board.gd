@@ -27,8 +27,14 @@ static func refresh_all(data: Dictionary) -> void:
 		var list: Array = board.get(m.id, [])
 		while list.size() < PER_MAP:
 			list.append(make_job(m, int(data.get("jobs_done", 0)) + list.size()))
+		for j in list:   # partidas de antes: los plazos se calculaban a 35 km/h en todas las zonas
+			if float(j.get("time_limit", 0)) > 0.0:
+				j.time_limit = maxf(float(j.time_limit), deadline(m))
 		board[m.id] = list
 	data.board = board
+
+static func deadline(m: Dictionary) -> float:
+	return snappedf(float(m.length) / (float(m.get("ref_kmh", 30)) * TruckSystems.PX_PER_KMH) * 1.5 + 240.0, 10.0)
 
 static func complete(data: Dictionary, job: Dictionary) -> void:
 	var list: Array = data.get("board", {}).get(job.get("map", ""), [])
@@ -60,8 +66,8 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 	var limit := 0.0
 	if c[3] or rng.randf() < 0.2:
 		# Plazo: lo que tarda un buen conductor en ESA zona (ref_kmh = media real con paradas, medida con
-		# el piloto automático y 22 t: Valle 42, Cantera y Marismas 16) × 1,5 + 4 min de carga y descarga
-		limit = snappedf(float(m.length) / (float(m.get("ref_kmh", 30)) * TruckSystems.PX_PER_KMH) * 1.5 + 240.0, 10.0)
+		# el piloto automático y 22 t, con lluvia: Valle 42, Travesía y Cañón 18, Sierra 17, Marismas 13, Cantera 12) × 1,5 + 4 min
+		limit = deadline(m)
 		reward *= 1.15
 	return {
 		"uid": "%s-%d-%d" % [m.id, seed_n, rng.randi() % 100000],
