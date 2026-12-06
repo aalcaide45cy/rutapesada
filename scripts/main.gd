@@ -1258,7 +1258,7 @@ func _autopilot(delta: float) -> Array:
 			var full := sys.fuel >= sys.fuel_max - 0.01 and sys.adblue >= TruckSystems.ADBLUE_MAX - 0.01
 			var on_pump := not rules.fuel_stop_at(truck.chassis.global_position.x).is_empty()
 			var want_fuel := on_pump and not full and _cash() > 2      # sin dinero se va con lo que lleve
-			var rest_needed := sys.drive_min > 0.0 and sys.drive_min > RouteRules.TACHO_WARN_MIN - 90.0
+			var rest_needed := sys.drive_min > 0.0 and (sys.drive_min > RouteRules.TACHO_WARN_MIN - 90.0 or _ap_tacho_short(truck.chassis.global_position.x))
 			var staying := want_fuel or (rest_needed and rules.can_rest_at(truck.chassis.global_position.x))
 			# Para repostar, motor apagado (como manda la gasolinera)
 			if want_fuel and truck.engine_running and ap_timer > 0.5:
@@ -1298,6 +1298,14 @@ func _autopilot(delta: float) -> Array:
 					get_tree().quit()
 			return [0.0, true, false]
 	return [0.0, true, false]
+
+## Autopiloto: ¿se acabaría el tacógrafo antes de la parada siguiente (o de la descarga)? Entonces
+## descansa ya en esta (las paradas para repostar, ahora más frecuentes, también sirven).
+func _ap_tacho_short(tx: float) -> bool:
+	var nr := rules.next_rest(tx + 100.0)
+	var far: float = float(nr.x) if not nr.is_empty() else PAD_ZONE.x
+	var avg := maxf(60.0, (tx - start_x) / maxf(1.0, sim_time))
+	return sys.drive_min + (far - tx) / avg * rules.drive_rate > TruckSystems.DRIVE_LIMIT_MIN - 20.0
 
 # ---------------------------------------------------------------- partida
 func _setup_job() -> void:
