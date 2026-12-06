@@ -6,7 +6,7 @@ extends Node2D
 
 const OFF := Color(1.0, 0.78, 0.15)
 const ON := Color(0.32, 0.95, 0.45)
-const TOP := -34.0          # borde de atrás del recuadro (sobre la calzada, en vista lateral)
+const TOP := -24.0          # borde de atrás del recuadro (sobre la calzada, en vista lateral)
 const BOTTOM := 6.0         # borde de delante (justo por debajo de la línea de apoyo)
 const STEP := 32.0
 

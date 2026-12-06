@@ -476,6 +476,8 @@ func shift_down() -> bool:
 func _shift_to(g: int) -> void:
 	if g < gear:
 		_up_block = 2.5                   # tras reducir, no vuelve a subir enseguida (no "caza" marchas)
+		if _esc_t > 0.0:
+			_esc_block = 12.0             # la subida por el corte no salió bien: dejarla un rato
 	var up := g > gear
 	gear = g
 	_after_shift()
@@ -797,12 +799,16 @@ func drive(input: float, brake_key: bool, has_fuel: bool, delta: float) -> void:
 ## Cambio automatizado: decide por la velocidad real (no por la rueda que patina),
 ## salta marchas cuando va ligero y reduce antes si la cuesta puede con él.
 var _up_block := 0.0
-var _redline_t := 0.0
-var cab_shape: CollisionShape2D                 # tiempo seguido con el motor en el regulador
+var _redline_t := 0.0                 # tiempo seguido con el motor en el regulador
+var _esc_t := 0.0                     # ventana tras una subida por el corte
+var _esc_block := 0.0
+var cab_shape: CollisionShape2D
 
 func _auto_shift(v: float, throttle: float, delta: float) -> void:
 	shift_cooldown = maxf(0.0, shift_cooldown - delta)
 	_up_block = maxf(0.0, _up_block - delta)
+	_esc_block = maxf(0.0, _esc_block - delta)
+	_esc_t = maxf(0.0, _esc_t - delta)
 	if not auto_gearbox or gear < 2 or shift_timer > 0.0:
 		return
 	var ground := maxf(0.0, v) / WHEEL_R
@@ -836,7 +842,8 @@ func _auto_shift(v: float, throttle: float, delta: float) -> void:
 	var rpm_now := _rpm_for(gear, ground)
 	# Motor clavado en el regulador (a fondo, cuesta suave o ruedas patinando): un conductor sube ya.
 	# Solo si la marcha siguiente empuja al menos lo mismo (en el corte el par cae), así no caza marchas.
-	if throttle > 0.05 and rpm > RED_RPM and gear < gears.size() - 1:
+	# Con la reductora (obstáculos, rampas brutales) o casi parado no: ahí el conductor va en corta a propósito
+	if throttle > 0.05 and rpm > RED_RPM and gear < gears.size() - 1 and not low_range and v > 60.0 and _esc_block <= 0.0:
 		_redline_t += delta
 	else:
 		_redline_t = 0.0
@@ -853,6 +860,7 @@ func _auto_shift(v: float, throttle: float, delta: float) -> void:
 		if r_next > DOWN_RPM + 200.0 and pulls and (slipping or _force_for(gear + 1, r_next) >= _force_for(gear, rpm) * 0.95):
 			_redline_t = 0.0
 			_up_block = 0.0
+			_esc_t = 3.0                  # si en 3 s tiene que volver a reducir, no insistir en un rato
 			_shift_to(gear + 1)
 			return
 	var need := _force_needed(v)
