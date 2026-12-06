@@ -168,14 +168,78 @@ static func skin_truck_spec(truck: Truck, spec: Dictionary) -> Dictionary:
 		helper.set_meta("wiper", [wl, base, top])
 	var head: Vector2 = to_local.call(Vector2(a.head[0] - 6, a.head[1]))
 	var roof: Vector2 = to_local.call(Vector2(a.roof[0], a.roof[1] + 6))
+	truck.fit_cab_top(to_local.call(Vector2(a.roof[0], a.roof[1])).y)
+	# Gálibos y rotativo sobre el techo real de la cabina (perfil de la imagen), no en el punto más alto
+	# del dibujo, que a veces es la chimenea
+	var cab := _cab_geo(spec)
+	var markers: Array = []
+	var beacon: Vector2 = roof + Vector2(-a.r * k, -2)
+	if not cab.is_empty():
+		var cw: float = cab.x1 - cab.x0
+		for f in [0.05, 0.11, 0.17]:
+			var mx: float = cab.x1 - cw * f
+			markers.append(to_local.call(Vector2(mx, _top_at(spec, int(mx)) + 3.0)))
+		var bx: float = cab.x0 + cw * 0.42
+		beacon = to_local.call(Vector2(bx, _top_at(spec, int(bx)))) + Vector2(0, -2.5)
+	else:
+		markers = [roof + Vector2(-8, 0), roof, roof + Vector2(8, 0)]
 	return {
 		"head": head,
-		"front_ind": head + Vector2(-6, 10),
-		"markers": [roof + Vector2(-8, 0), roof, roof + Vector2(8, 0)],
-		"rear_ind": tail + Vector2(2, 8),
-		"reverse": tail + Vector2(0, -6),
-		"beacon": roof + Vector2(-a.r * k, -2),
+		"front_ind": head + Vector2(-5, 7),
+		"markers": markers,
+		"rear_ind": tail + Vector2(1, -5),
+		"tail": tail,
+		"reverse": tail + Vector2(1, 5),
+		"beacon": beacon,
 	}
+
+## Primera fila opaca de la columna x de la textura del camión.
+static var _img_cache := {}
+static func _img(spec: Dictionary) -> Image:
+	if _img_cache.has(spec.id):
+		return _img_cache[spec.id]
+	var img: Image = TruckDB.texture(spec).get_image()
+	if img != null and img.is_compressed():
+		img.decompress()
+	_img_cache[spec.id] = img
+	return img
+
+static func _top_at(spec: Dictionary, x: int) -> float:
+	var img := _img(spec)
+	if img == null:
+		return 0.0
+	x = clampi(x, 0, img.get_width() - 1)
+	for y in img.get_height():
+		if img.get_pixel(x, y).a > 0.5:
+			return float(y)
+	return float(img.get_height())
+
+## Cabina en la textura: el tramo alto y ancho más largo (la chimenea es estrecha) → {x0, x1, roof}.
+static var _cab_cache := {}
+static func _cab_geo(spec: Dictionary) -> Dictionary:
+	if _cab_cache.has(spec.id):
+		return _cab_cache[spec.id]
+	var img := _img(spec)
+	if img == null:
+		return {}
+	var a: Dictionary = spec.art
+	var tall_y: float = float(a.cy) - float(a.r) * 2.3     # por encima de esto solo llega la cabina (y la chimenea)
+	var best := [0, 0]
+	var run_start := -1
+	var w := img.get_width()
+	for x in range(0, w + 1, 2):
+		var tall := x < w and _top_at(spec, x) < tall_y
+		if tall and run_start < 0:
+			run_start = x
+		elif not tall and run_start >= 0:
+			if x - run_start > best[1] - best[0]:
+				best = [run_start, x - 2]
+			run_start = -1
+	var r := {}
+	if best[1] - best[0] > float(a.r):
+		r = {"x0": float(best[0]), "x1": float(best[1])}
+	_cab_cache[spec.id] = r
+	return r
 
 ## Canto delantero del parabrisas en la textura (px de la textura): busca el perfil delantero de la
 ## cabina entre el techo y los faros. En los de morro largo, el parabrisas empieza donde acaba el capó

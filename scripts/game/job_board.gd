@@ -59,8 +59,9 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 	reward *= rng.randf_range(0.9, 1.15)
 	var limit := 0.0
 	if c[3] or rng.randf() < 0.2:
-		# Plazo: tiempo "razonable" para la longitud del mapa (a ~35 km/h de media) + margen
-		limit = snappedf(float(m.length) / (35.0 * TruckSystems.PX_PER_KMH) * 1.6 + 150.0, 10.0)   # +1 min para repostar y descansar
+		# Plazo: lo que tarda un buen conductor en ESA zona (ref_kmh = media real con paradas, medida con
+		# el piloto automático y 22 t: Valle 42, Cantera y Marismas 16) × 1,5 + 4 min de carga y descarga
+		limit = snappedf(float(m.length) / (float(m.get("ref_kmh", 30)) * TruckSystems.PX_PER_KMH) * 1.5 + 240.0, 10.0)
 		reward *= 1.15
 	return {
 		"uid": "%s-%d-%d" % [m.id, seed_n, rng.randi() % 100000],
@@ -90,8 +91,8 @@ static func failed_reqs(job: Dictionary, spec: Dictionary, upgrades: Dictionary,
 		out.append("Carga máx. %d t (necesita %s t)" % [int(st.max_load_t), str(r.min_load_t)])
 	if r.high_susp and not TruckDB.can_go_high(st):
 		out.append("Suspensión alta (montículos)")
-	if r.low_susp and not TruckDB.can_go_low(st):
-		out.append("Suspensión baja (puente bajo)")
+	if r.low_susp and not TruckDB.fits_bridge(spec, st):
+		out.append("Cabina demasiado alta para el puente (gálibo %s)" % RoadObstacles.clear_text())
 	if r.awd and not TruckDB.is_awd(spec):
 		out.append("Tracción total")
 	var need := float(r.get("min_hp_t", 0.0))
@@ -113,7 +114,7 @@ static func req_text(job: Dictionary) -> String:
 	if r.high_susp:
 		parts.append("suspensión alta")
 	if r.low_susp:
-		parts.append("suspensión baja")
+		parts.append("gálibo %s" % RoadObstacles.clear_text())
 	if r.awd:
 		parts.append("tracción total")
 	var treq: Array = r.get("tyres", [])

@@ -39,6 +39,8 @@ func _ready() -> void:
 		_box.add_child(UiKit.button("Guardar partida", func(): _slots("save"), 20))
 	if Game.latest_slot() >= 0:
 		_box.add_child(UiKit.button("Cargar partida", func(): _slots("load"), 20))
+	if Cheats.ENABLED and main:
+		_box.add_child(UiKit.button("Trucos", _cheats, 20))
 	_box.add_child(UiKit.button("Reiniciar encargo (R)", func():
 		get_tree().paused = false
 		get_tree().reload_current_scene(), 20))
@@ -60,6 +62,39 @@ func _ready() -> void:
 		FrontEnd.skip_intro = true
 		get_tree().change_scene_to_file("res://front.tscn"), 20))
 
+## Trucos en plena conducción (solo si Cheats.ENABLED).
+func _cheats() -> void:
+	if is_instance_valid(_slot_panel):
+		_slot_panel.queue_free()
+	var p := UiKit.panel()
+	p.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	p.grow_vertical = Control.GROW_DIRECTION_BOTH
+	p.custom_minimum_size = Vector2(460, 0)
+	add_child(p)
+	_slot_panel = p
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	p.add_child(vb)
+	vb.add_child(UiKit.title("TRUCOS", 28))
+	var acts := [
+		["Llenar depósitos", func(): Cheats.live_fill(main)],
+		["Reparar el camión", func(): Cheats.live_repair(main)],
+		["Tacógrafo a cero", func(): Cheats.live_tacho(main)],
+	]
+	if Game.has_game():
+		acts.append(["+10.000 $", func(): Cheats.money(10000)])
+		acts.append(["+1 nivel", func(): Cheats.add_levels(1)])
+	for a in acts:
+		var cb: Callable = a[1]
+		var label: String = a[0]
+		vb.add_child(UiKit.button(label, func():
+			cb.call()
+			main.show_msg("Truco: " + label), 18))
+	var back := UiKit.button("Volver", func(): p.queue_free(), 18)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	vb.add_child(back)
+
 ## Lista de ranuras para guardar o cargar sin salir de la partida.
 var _slot_panel: Control
 func _slots(mode: String) -> void:
@@ -77,7 +112,7 @@ func _slots(mode: String) -> void:
 	p.add_child(vb)
 	vb.add_child(UiKit.title("GUARDAR PARTIDA" if mode == "save" else "CARGAR PARTIDA", 28))
 	if mode == "save" and not Game.current_job.is_empty():
-		var n := HudTheme.label("El encargo en curso se guarda: al cargar empezará otra vez desde el pórtico de carga.", 15, HudTheme.INK_DIM)
+		var n := HudTheme.label("El encargo en curso se guarda tal cual: al cargar, el camión sigue en este mismo punto, con su carga, depósitos, multas y plazo.", 15, HudTheme.INK_DIM)
 		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		n.custom_minimum_size = Vector2(580, 0)
 		vb.add_child(n)
@@ -98,7 +133,7 @@ func _slots(mode: String) -> void:
 
 func _slot_action(mode: String, i: int) -> void:
 	if mode == "save":
-		Game.save_to_slot(i)
+		Game.save_to_slot(i, main.job_snapshot() if main else {})
 		if main:
 			main.show_msg("Partida guardada en la ranura %d" % (i + 1))
 		_slot_panel.queue_free()

@@ -9,7 +9,7 @@ extends RefCounted
 
 const MAPS := [
 	{
-		"id": "valle", "tacho_s": 420, "vlim": 80, "name": "Valle Verde", "level": 1, "theme": "forest",
+		"id": "valle", "ref_kmh": 42, "tacho_s": 420, "vlim": 80, "name": "Valle Verde", "level": 1, "theme": "forest",
 		"desc": "Carretera asfaltada entre pinares y lomas suaves. Ideal para aprender a cargar, conducir y bascular.",
 		"length": 148000.0, "grade": 7, "hills": 0.6, "rough": 0.5,
 		"style": {"llano": 3, "lomas": 4, "subida": 1, "bajada": 1},
@@ -17,7 +17,7 @@ const MAPS := [
 		"surface": "asfalto", "min_hp_t": 7.0, "tyre_rec": "carretera", "tyres_req": [],
 	},
 	{
-		"id": "travesia", "tacho_s": 800, "vlim": 70, "name": "Travesía del Cañón", "level": 3, "theme": "mixed",
+		"id": "travesia", "ref_kmh": 30, "tacho_s": 800, "vlim": 70, "name": "Travesía del Cañón", "level": 3, "theme": "mixed",
 		"desc": "Larga pista de tierra del bosque al desierto, con montículos que obligan a subir la suspensión y puentes bajos.",
 		"length": 204000.0, "grade": 10, "hills": 0.8, "rough": 1.0,
 		"style": {"llano": 2, "lomas": 3, "subida": 2, "bajada": 2, "rampa": 1},
@@ -25,7 +25,7 @@ const MAPS := [
 		"surface": "tierra", "surface_b": "arena", "min_hp_t": 8.0, "tyre_rec": "mixto", "tyres_req": [],
 	},
 	{
-		"id": "canon", "tacho_s": 820, "vlim": 70, "name": "Cañón Rojo", "level": 6, "theme": "desert",
+		"id": "canon", "ref_kmh": 24, "tacho_s": 820, "vlim": 70, "name": "Cañón Rojo", "level": 6, "theme": "desert",
 		"desc": "Arena suelta, mesetas escalonadas y calor. Montículos y puentes bajos: hace falta un camión versátil.",
 		"length": 212000.0, "grade": 14, "hills": 1.0, "rough": 0.8,
 		"style": {"llano": 1, "meseta": 4, "lomas": 2, "subida": 1, "bajada": 2},
@@ -33,7 +33,7 @@ const MAPS := [
 		"surface": "arena", "min_hp_t": 9.0, "tyre_rec": "todoterreno", "tyres_req": [],
 	},
 	{
-		"id": "sierra", "tacho_s": 860, "vlim": 60, "name": "Puerto de Sierra Blanca", "level": 8, "theme": "snow",
+		"id": "sierra", "ref_kmh": 20, "tacho_s": 860, "vlim": 60, "name": "Puerto de Sierra Blanca", "level": 8, "theme": "snow",
 		"desc": "Puerto de montaña nevado y helado. Obligatorio llevar neumáticos de invierno o cadenas; con tracción total se sube mucho mejor.",
 		"length": 196000.0, "grade": 12, "hills": 0.7, "rough": 0.6,
 		"style": {"puerto": 4, "llano": 1, "lomas": 1, "bajada": 2},
@@ -41,7 +41,7 @@ const MAPS := [
 		"surface": "nieve", "min_hp_t": 10.0, "tyre_rec": "invierno", "tyres_req": ["invierno", "cadenas"],
 	},
 	{
-		"id": "cantera", "tacho_s": 1050, "vlim": 60, "name": "Cantera del Norte", "level": 11, "theme": "forest",
+		"id": "cantera", "ref_kmh": 16, "tacho_s": 1050, "vlim": 60, "name": "Cantera del Norte", "level": 11, "theme": "forest",
 		"desc": "Pistas de grava rotas, con rampas cortas brutales y muchos montículos. Solo para camiones con tracción total.",
 		"length": 184000.0, "grade": 18, "hills": 1.0, "rough": 1.6,
 		"style": {"rampa": 4, "lomas": 2, "llano": 1, "subida": 1, "bajada": 1},
@@ -49,7 +49,7 @@ const MAPS := [
 		"surface": "tierra", "min_hp_t": 11.0, "tyre_rec": "todoterreno", "tyres_req": [], "awd_only": true,
 	},
 	{
-		"id": "ribera", "tacho_s": 700, "vlim": 50, "name": "Marismas del Lodo", "level": 14, "theme": "mud",
+		"id": "ribera", "ref_kmh": 16, "tacho_s": 700, "vlim": 50, "name": "Marismas del Lodo", "level": 14, "theme": "mud",
 		"desc": "Barro profundo junto al río: el camión se hunde y patina. Tracción total y neumáticos de tacos obligatorios.",
 		"length": 176000.0, "grade": 8, "hills": 0.5, "rough": 1.4,
 		"style": {"charcas": 4, "llano": 2, "lomas": 1, "subida": 1, "bajada": 1},

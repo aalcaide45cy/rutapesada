@@ -117,7 +117,10 @@ func _build_top() -> void:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 8)
 	vb.add_child(tabs)
-	for t in [["jobs", "Encargos"], ["dealer", "Concesionario"], ["garage", "Garaje"], ["shop", "Taller"]]:
+	var tab_list := [["jobs", "Encargos"], ["dealer", "Concesionario"], ["garage", "Garaje"], ["shop", "Taller"]]
+	if Cheats.ENABLED:
+		tab_list.append(["cheats", "Trucos"])
+	for t in tab_list:
 		var b := UiKit.button(t[1], _show_tab.bind(t[0]), 18)
 		b.toggle_mode = true
 		tabs.add_child(b)
@@ -144,6 +147,37 @@ func _show_tab(t: String) -> void:
 		"dealer": _build_dealer()
 		"garage": _build_garage()
 		"shop": _build_shop()
+		"cheats": _build_cheats()
+
+# ---------------------------------------------------------------- trucos (solo para probar)
+func _build_cheats() -> void:
+	var p := UiKit.panel(12, 16.0)
+	UiKit.full_rect(p)
+	_content.add_child(p)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	p.add_child(vb)
+	vb.add_child(UiKit.title("TRUCOS", 26))
+	var note := HudTheme.label("Para probar el juego. Se quitan antes de publicar (Cheats.ENABLED = false en scripts/cheats.gd).", 15, HudTheme.INK_DIM)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(note)
+	var rows := [
+		["DINERO", [["+10.000 $", func(): Cheats.money(10000)], ["+100.000 $", func(): Cheats.money(100000)], ["+1.000.000 $", func(): Cheats.money(1000000)]]],
+		["NIVEL Y EXPERIENCIA", [["+1.000 XP", func(): Cheats.add_xp(1000)], ["+1 nivel", func(): Cheats.add_levels(1)], ["+5 niveles", func(): Cheats.add_levels(5)]]],
+		["DESBLOQUEAR", [["Todas las zonas y camiones (nivel %d)" % Cheats.MAX_LEVEL, func(): Cheats.unlock_all()], ["Todos los camiones gratis al garaje", func(): toast("%d camiones añadidos al garaje" % Cheats.all_trucks(), true)]]],
+		["CAMIÓN ACTIVO", [["Llenar depósitos y reparar", func(): Cheats.fill_and_repair()]]],
+	]
+	for r in rows:
+		vb.add_child(HudTheme.label(r[0], 14, HudTheme.ACCENT, HudTheme.FONT_BOLD))
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 10)
+		vb.add_child(hb)
+		for b in r[1]:
+			var cb: Callable = b[1]
+			hb.add_child(UiKit.button(b[0], func():
+				cb.call()
+				_refresh_top()
+				toast("Hecho: " + str(b[0]), true), 17))
 
 # ---------------------------------------------------------------- encargos
 func _build_jobs() -> void:
@@ -247,7 +281,11 @@ func _active_truck_card() -> Control:
 	vb.add_child(HudTheme.label("%d CV · %s · %d t de carga · suspensión %d–%d" % [st.hp, spec.drive, st.max_load_t, int(st.susp_min), int(st.susp_max)], 13, HudTheme.INK_DIM))
 	var ts := Game.active_tyres()
 	vb.add_child(HudTheme.label("Neumáticos: %s%s" % [Tyres.TYPES[ts.fit].name, " · con cadenas" if ts.chains else ""], 13, HudTheme.INK_DIM))
-	var dmg := float(Game.data.owned.get(spec.id, {}).get("damage", 0.0))
+	var ow: Dictionary = Game.data.owned.get(spec.id, {})
+	var fp := int(round(float(ow.get("fuel", 1.0)) * 100.0))
+	var ap := int(round(float(ow.get("adblue", 1.0)) * 100.0))
+	vb.add_child(HudTheme.label("Depósito %d %% · AdBlue %d %%%s" % [fp, ap, "  (llama a la asistencia con %s si no llegas a la gasolinera)" % Settings.keys_text("assist") if fp < 15 else ""], 13, HudTheme.WARN if fp < 25 else HudTheme.INK_DIM))
+	var dmg := float(ow.get("damage", 0.0))
 	if dmg > 1.0:
 		vb.add_child(HudTheme.label("Daños: %d %% (repara en el Taller)" % int(dmg), 14, HudTheme.WARN))
 	vb.add_child(UiKit.button("Cambiar de camión", _show_tab.bind("garage"), 15))
@@ -649,9 +687,11 @@ func _show_result(r: Dictionary) -> void:
 	# Gastos pagados en ruta (ya descontados al momento)
 	var trip: Dictionary = r.get("trip", {})
 	if not trip.is_empty():
-		var spent := int(trip.get("fines_total", 0)) + int(trip.get("fuel_cost", 0))
+		var spent := int(trip.get("fines_total", 0)) + int(trip.get("fuel_cost", 0)) + int(trip.get("assist_cost", 0))
 		if float(trip.get("fuel_l", 0.0)) + float(trip.get("adblue_l", 0.0)) > 0.5:
 			lines.append("Repostado en ruta: %d L de gasóleo y %d L de AdBlue (−%s)" % [int(trip.fuel_l), int(trip.adblue_l), UiKit.money_text(int(trip.fuel_cost))])
+		if int(trip.get("assist_calls", 0)) > 0:
+			lines.append("Asistencia en carretera: %d aviso(s) (−%s)" % [int(trip.assist_calls), UiKit.money_text(int(trip.assist_cost))])
 		if float(trip.get("trip_km", 0.0)) > 0.1:
 			lines.append("Ordenador de a bordo: %.1f km · media %d km/h · consumo medio %.1f L/100 · %d L del depósito" % [float(trip.trip_km), int(trip.get("avg_kmh", 0.0)), float(trip.get("l100", 0.0)), int(trip.get("tank_l", 0.0))])
 		var fl: Array = trip.get("fines", [])
@@ -665,6 +705,9 @@ func _show_result(r: Dictionary) -> void:
 			lines.append("[b]Balance del viaje: %s[/b]" % UiKit.money_text(int(r.get("net", 0)) - spent))
 	if float(r.get("damage", 0.0)) > 0.5:
 		lines.append("Daños del viaje: %d %%" % int(r.damage))
+	var stt: Dictionary = r.get("state", {})
+	if not stt.is_empty():
+		lines.append("El camión queda con el depósito al %d %% y el AdBlue al %d %% (así empezará el próximo encargo)" % [int(round(float(stt.fuel) * 100.0)), int(round(float(stt.adblue) * 100.0))])
 	if r.get("leveled", false):
 		lines.append("\n[b]¡Subes a nivel %d![/b] Puede que haya camiones y zonas nuevas." % Game.level())
 	_popup("RESULTADO DEL ENCARGO", "\n".join(lines))

@@ -211,7 +211,7 @@ func _open_options() -> void:
 
 func _load_and_go(n: int) -> void:
 	if Game.load_slot(n):
-		# Si se guardó a mitad de un encargo, se retoma (desde el pórtico de carga)
+		# Si se guardó a mitad de un encargo, se retoma donde se dejó
 		var pj := Game.pending_job()
 		if not pj.is_empty():
 			Game.start_job(pj)

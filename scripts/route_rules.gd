@@ -19,6 +19,12 @@ const RADAR_TOL := 3                    # margen del radar (km/h)
 ## El depósito baja con el mismo tiempo comprimido que el tacógrafo, a la mitad: con el depósito
 ## lleno se hace más o menos una ruta cargado y hay que repostar en ruta 1 o 2 veces.
 const FUEL_TIME_SHARE := 0.5
+# Asistencia en carretera: llega al rato, echa gasóleo hasta 1/4 y hace un apaño (repara el 25 % de lo roto)
+const ASSIST_WAIT := 15.0               # segundos reales hasta que llega la furgoneta
+const ASSIST_FEE := 180.0               # salida (× pago de la zona)
+const ASSIST_FUEL_K := 1.3              # el gasóleo de la asistencia es más caro que en la gasolinera
+const ASSIST_FIX := 0.25                # parte de cada avería que arregla el apaño
+const ASSIST_REPAIR_K := 2.0            # el apaño cuesta el doble que en la gasolinera
 
 static var free_tacho := {"drive": 0.0, "at": 0.0}   # sin partida (modo libre): se conserva al reiniciar
 
@@ -45,6 +51,9 @@ var _prev_x := -1.0e9
 var _tacho_fines := 0
 var _warned := 0
 var _pump_idle := 0.0
+var assist_t := -1.0                    # cuenta atrás hasta que llega la asistencia (-1 = no se ha llamado)
+var assist_calls := 0
+var assist_cost := 0
 var _flash: ColorRect
 var pump_panel: PanelContainer
 var pump_label: RichTextLabel
@@ -108,6 +117,10 @@ func build_world(parent: Node2D) -> void:
 			var wx := rx - 1200.0
 			RoadSign.make(parent, "radar_warn", Vector2(wx, h.call(wx) + 6))
 	for st in stops:
+		var sx0: float = st.x
+		var half := FUEL_HALF if st.kind == "fuel" else REST_HALF
+		ZoneMark.make(parent, sx0 - half, sx0 + half, "CAMIÓN AQUÍ · SURTIDOR" if st.kind == "fuel" else "APARCA AQUÍ · DESCANSO", h,
+			_stop_check.bind(sx0, half))
 		if st.get("base", false):
 			continue
 		var x: float = st.x
@@ -121,6 +134,14 @@ func build_world(parent: Node2D) -> void:
 			RoadSign.make(parent, "services", Vector2(x - REST_HALF, h.call(x - REST_HALF) + 6), 0, "Aparca y descansa", "rest")
 			RoadSign.make(parent, "rest_area", Vector2(x + 80.0, h.call(x + 80.0) + 4))
 			main._sign_label("ÁREA DE DESCANSO", Vector2(x, h.call(x) - 260))
+
+## Marca del suelo de una parada: 0 fuera, 1 dentro moviéndose, 2 parado dentro.
+func _stop_check(cx: float, half: float) -> int:
+	if not is_instance_valid(main.truck):
+		return 0
+	if absf(main.truck.chassis.global_position.x - cx) >= half:
+		return 0
+	return 2 if absf(main.truck.speed()) < 3.0 * TruckSystems.PX_PER_KMH else 1
 
 # ---------------------------------------------------------------- consultas
 func stop_at(x: float) -> Dictionary:
@@ -198,7 +219,11 @@ func update(delta: float) -> void:
 	var dm := sys.drive_min
 	if dm > TACHO_WARN_MIN and _warned == 0:
 		_warned = 1
-		main.show_msg("Tacógrafo: te quedan 45 min de conducción. Para en la próxima área de descanso")
+		main.show_msg("Tacógrafo: te quedan 45 min de conducción. Para en la próxima área de descanso o te multarán")
+	elif dm > TruckSystems.DRIVE_LIMIT_MIN - 15.0 and _warned == 1:
+		_warned = 2
+		main.show_msg("¡Tacógrafo: 15 min! Si no haces la pausa, multa de %s. Para y pon el freno de mano" % UiKit.money_text(_round_fine(150.0 * pay_k)))
+		_flash.color = Color(1.0, 0.55, 0.1, 0.35)
 	var over_n := int(floor((dm - TruckSystems.DRIVE_LIMIT_MIN) / TACHO_FINE_EVERY)) + 1 if dm > TruckSystems.DRIVE_LIMIT_MIN else 0
 	if over_n > _tacho_fines and not main.job_closed:
 		_tacho_fines = over_n
@@ -214,6 +239,7 @@ func update(delta: float) -> void:
 	elif not want:
 		_pump_idle += delta
 	_update_panel(st, x)
+	_update_assist(delta, kmh)
 	if _flash.color.a > 0.0:
 		_flash.color.a = maxf(0.0, _flash.color.a - delta * 2.5)
 
@@ -294,6 +320,76 @@ func repair() -> void:
 	sys.repair_all()
 	main.show_msg("Camión reparado: %s" % UiKit.money_text(c))
 
+# ---------------------------------------------------------------- asistencia en carretera
+## Lo que haría la asistencia ahora mismo: litros de gasóleo y AdBlue, puntos de avería que arregla y precio.
+func assist_quote() -> Dictionary:
+	var sys: TruckSystems = main.sys
+	var fuel_l := maxf(0.0, sys.fuel_max * 0.25 - sys.fuel)
+	var ad_l := maxf(0.0, TruckSystems.ADBLUE_MAX * 0.25 - sys.adblue)
+	var fix := sys.damage_total() * ASSIST_FIX if sys.damage_total() >= 4.0 else 0.0
+	var cost := ASSIST_FEE * pay_k + (fuel_l + ad_l * 0.55) * MapDB.FUEL_PRICE * ASSIST_FUEL_K + fix * 3.0 * ASSIST_REPAIR_K
+	return {"fuel_l": fuel_l, "adblue_l": ad_l, "fix": fix, "cost": int(ceil(cost)),
+		"useful": fuel_l > 0.5 or ad_l > 0.5 or fix > 0.0}
+
+func call_assist() -> void:
+	var sys: TruckSystems = main.sys
+	if assist_t >= 0.0:
+		main.show_msg("La asistencia ya viene de camino: llega en %d s" % int(ceil(assist_t)))
+		return
+	if absf(main.truck.speed()) > 3.0 * TruckSystems.PX_PER_KMH:
+		main.show_msg("Para el camión en el arcén para llamar a la asistencia en carretera")
+		return
+	var q := assist_quote()
+	if not q.useful:
+		if sys.fuel >= sys.fuel_max * 0.25:
+			main.show_msg("No hace falta la asistencia: tienes más de 1/4 de depósito y el camión no tiene averías")
+		else:
+			main.show_msg("No hace falta la asistencia")
+		return
+	assist_t = ASSIST_WAIT
+	var what: PackedStringArray = []
+	if q.fuel_l > 0.5 or q.adblue_l > 0.5:
+		what.append("gasóleo hasta 1/4")
+	if q.fix > 0.0:
+		what.append("apaño de averías (25 %)")
+	main.show_msg("Asistencia en carretera avisada (%s, unos %s). Llega en %d s: espera parado" % [" + ".join(what), UiKit.money_text(int(q.cost)), int(ASSIST_WAIT)])
+
+func _update_assist(delta: float, kmh: float) -> void:
+	if assist_t < 0.0:
+		return
+	if kmh > 5.0:
+		assist_t = -1.0
+		main.show_msg("Te has ido: asistencia en carretera cancelada")
+		return
+	assist_t -= delta
+	if assist_t > 0.0:
+		return
+	assist_t = -1.0
+	var sys: TruckSystems = main.sys
+	var q := assist_quote()
+	sys.fuel = maxf(sys.fuel, sys.fuel_max * 0.25)
+	sys.adblue = maxf(sys.adblue, TruckSystems.ADBLUE_MAX * 0.25)
+	if q.fix > 0.0:
+		var keep := 1.0 - ASSIST_FIX
+		sys.dmg_engine *= keep
+		sys.dmg_clutch *= keep
+		sys.dmg_brakes *= keep
+		sys.dmg_diff *= keep
+		sys.dmg_chassis *= keep
+	main._pay(int(q.cost))          # aunque no llegue el saldo: se queda en números rojos
+	assist_calls += 1
+	assist_cost += int(q.cost)
+	var parts: PackedStringArray = []
+	if q.fuel_l > 0.5:
+		parts.append("%d L de gasóleo" % int(round(q.fuel_l)))
+	if q.adblue_l > 0.5:
+		parts.append("%d L de AdBlue" % int(round(q.adblue_l)))
+	if q.fix > 0.0:
+		parts.append("apaño provisional (la reparación completa, en el taller o la gasolinera)")
+	main.show_msg("Asistencia: %s · %s" % [", ".join(parts), UiKit.money_text(int(q.cost))])
+	if main.test_log:
+		print("ASISTENCIA %d %s" % [int(q.cost), ", ".join(parts)])
+
 func _update_panel(st: Dictionary, x: float) -> void:
 	var show := not st.is_empty() and absf(main.truck.speed()) < 60.0
 	pump_panel.visible = show
@@ -339,7 +435,7 @@ func _radar_fine(kmh: float, lim: int, hidden: bool) -> void:
 	var base := 100.0 if ex <= 10.0 else (250.0 if ex <= 20.0 else (450.0 if ex <= 30.0 else 700.0))
 	var amount := _round_fine(base * pay_k)
 	_fine(amount, "%s: %d km/h en tramo de %d" % ["Control móvil" if hidden else "Radar", int(kmh), lim])
-	_flash.color.a = 0.75
+	_flash.color = Color(1, 1, 1, 0.75)
 
 func _fine(amount: int, reason: String) -> void:
 	fines.append({"amount": amount, "reason": reason})
@@ -371,12 +467,30 @@ func _load_tacho() -> void:
 		sys.drive_min = 0.0
 		main.show_msg.call_deferred("Has descansado entre encargos: tacógrafo a cero")
 	_tacho_fines = int(floor((sys.drive_min - TruckSystems.DRIVE_LIMIT_MIN) / TACHO_FINE_EVERY)) + 1 if sys.drive_min > TruckSystems.DRIVE_LIMIT_MIN else 0
-	_warned = 1 if sys.drive_min > TACHO_WARN_MIN else 0
+	_warned = (2 if sys.drive_min > TruckSystems.DRIVE_LIMIT_MIN - 15.0 else 1) if sys.drive_min > TACHO_WARN_MIN else 0
 
 func _save_tacho() -> void:
 	var t := _store()
 	t["drive"] = main.sys.drive_min
 	t["at"] = Time.get_unix_time_from_system()
+
+## Para guardar a mitad de encargo.
+func snapshot() -> Dictionary:
+	return {"fines": fines.duplicate(true), "fines_total": fines_total, "fuel_l": fuel_litres, "fuel_cost": fuel_cost,
+		"adblue_l": adblue_litres, "assist_calls": assist_calls, "assist_cost": assist_cost, "tacho_fines": _tacho_fines}
+
+func restore(d: Dictionary) -> void:
+	if d.is_empty():
+		return
+	fines = d.get("fines", []).duplicate(true)
+	fines_total = int(d.get("fines_total", 0))
+	fuel_litres = float(d.get("fuel_l", 0.0))
+	fuel_cost = float(d.get("fuel_cost", 0.0))
+	adblue_litres = float(d.get("adblue_l", 0.0))
+	assist_calls = int(d.get("assist_calls", 0))
+	assist_cost = int(d.get("assist_cost", 0))
+	_tacho_fines = maxi(_tacho_fines, int(d.get("tacho_fines", 0))) if main.sys.drive_min > TruckSystems.DRIVE_LIMIT_MIN else 0
+	_prev_x = main.truck.chassis.global_position.x
 
 ## Resumen de gastos del viaje (para el resultado del encargo).
 func trip_summary() -> Dictionary:
@@ -386,5 +500,6 @@ func trip_summary() -> Dictionary:
 	var sys: TruckSystems = main.sys
 	return {"fines": fines.duplicate(), "fines_total": fines_total, "fuel_l": fuel_litres,
 		"adblue_l": adblue_litres, "fuel_cost": int(round(fuel_cost)),
+		"assist_calls": assist_calls, "assist_cost": assist_cost,
 		"l100": sys.trip_l100(), "tank_l": sys.trip_tank_l, "trip_km": sys.trip_km,
 		"avg_kmh": sys.trip_km / (sys.trip_move_s / 3600.0) if sys.trip_move_s > 5.0 else 0.0}

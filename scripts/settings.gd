@@ -43,6 +43,7 @@ const ACTIONS := [
 	["dump", "Bascular (mantener)", [KEY_E]],
 	["refuel", "Repostar (mantener, en la gasolinera)", [KEY_F]],
 	["repair", "Reparar (en la gasolinera)", [KEY_1]],
+	["assist", "Llamar a la asistencia en carretera", [KEY_2]],
 	["flip", "Enderezar camión", [KEY_T]],
 	["reset", "Reiniciar", [KEY_R]],
 	["legend", "Mostrar / ocultar leyenda", [KEY_F1]],
@@ -57,7 +58,7 @@ const GROUPS := [
 	["CRUCERO Y LIMITADOR", ["cruise", "cruise_up", "cruise_down", "limiter", "limiter_road", "limiter_auto"]],
 	["SUSPENSIÓN NEUMÁTICA", ["susp_up", "susp_down", "susp_preset"]],
 	["LUCES Y ACCESORIOS", ["lights", "high_beam", "hazards", "beacon", "horn", "air_horn", "wipers"]],
-	["REMOLQUE Y CARGA", ["hitch", "load", "dump", "refuel", "repair"]],
+	["REMOLQUE Y CARGA", ["hitch", "load", "dump", "refuel", "repair", "assist"]],
 	["OTROS", ["trip_computer", "flip", "reset", "legend", "music_next", "menu"]],
 ]
 

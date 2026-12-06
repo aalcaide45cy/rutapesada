@@ -177,6 +177,18 @@ static func can_go_high(st: Dictionary) -> bool:
 static func can_go_low(st: Dictionary) -> bool:
 	return st.susp_min <= 36.0
 
+## Altura del techo dibujado de la cabina sobre el suelo (px) con la suspensión `susp`
+## (la colisión de la cabina se ajusta a este mismo techo: lo que se ve es lo que choca).
+static func cab_height(spec: Dictionary, susp: float = 46.0) -> float:
+	var a: Dictionary = spec.art
+	var k := scale_of(spec)
+	var roof_local: float = ARCH_CY_GAME - float(a.cy) * k + float(a.roof[1]) * k
+	return 61.7 - roof_local + (susp - 46.0)
+
+## ¿Cabe bajo el puente de gálibo bajando la suspensión al mínimo?
+static func fits_bridge(spec: Dictionary, st: Dictionary) -> bool:
+	return cab_height(spec, maxf(float(st.susp_min), Truck.SUSP_LOW_MIN)) < RoadObstacles.BRIDGE_CLEAR - 2.0
+
 static func is_awd(spec: Dictionary) -> bool:
 	return not (spec.drive in ["4x2", "6x4", "8x4"])
 
