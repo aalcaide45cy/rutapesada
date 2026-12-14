@@ -47,6 +47,7 @@ const ACTIONS := [
 	["flip", "Enderezar camión", [KEY_T]],
 	["reset", "Reiniciar", [KEY_R]],
 	["legend", "Mostrar / ocultar leyenda", [KEY_F1]],
+	["dash_mode", "Cuadro compacto / completo", [KEY_F3]],
 	["music_next", "Música: siguiente tema", [KEY_F2]],
 	["menu", "Menú de opciones", [KEY_ESCAPE]],
 ]
@@ -59,7 +60,7 @@ const GROUPS := [
 	["SUSPENSIÓN NEUMÁTICA", ["susp_up", "susp_down", "susp_preset"]],
 	["LUCES Y ACCESORIOS", ["lights", "high_beam", "hazards", "beacon", "horn", "air_horn", "wipers"]],
 	["REMOLQUE Y CARGA", ["hitch", "load", "dump", "refuel", "repair", "assist"]],
-	["OTROS", ["trip_computer", "flip", "reset", "legend", "music_next", "menu"]],
+	["OTROS", ["trip_computer", "flip", "reset", "legend", "dash_mode", "music_next", "menu"]],
 ]
 
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
@@ -68,7 +69,8 @@ static var resolution := Vector2i(1280, 720)
 static var fullscreen := false
 static var handbrake_toggle := false     # false = mantener pulsado, true = pulsar para poner/quitar
 static var volume := 0.8
-static var show_legend := true
+static var show_legend := false     # la leyenda de teclas empieza plegada (F1)
+static var compact_dash := true      # cuadro compacto (F3 despliega el completo)
 static var zoom := 0.95                 # zoom de la cámara (más = camión más grande)
 # Gráficos
 static var vsync := true
@@ -175,7 +177,10 @@ static func load_all() -> void:
 		fullscreen = cfg.get_value("video", "pantalla_completa", fullscreen)
 		handbrake_toggle = cfg.get_value("control", "freno_mano_alterna", handbrake_toggle)
 		volume = cfg.get_value("audio", "volumen", volume)
-		show_legend = cfg.get_value("control", "leyenda", show_legend)
+		# Ajustes de antes de la pantalla limpia: la leyenda vuelve a empezar plegada (una sola vez)
+		if cfg.get_value("version", "hud", 1) >= 2:
+			show_legend = cfg.get_value("control", "leyenda", show_legend)
+			compact_dash = cfg.get_value("control", "cuadro_compacto", compact_dash)
 		zoom = cfg.get_value("video", "zoom", zoom)
 		vsync = cfg.get_value("video", "vsync", vsync)
 		max_fps = cfg.get_value("video", "max_fps", max_fps)
@@ -205,6 +210,8 @@ static func save() -> void:
 	cfg.set_value("video", "pantalla_completa", fullscreen)
 	cfg.set_value("control", "freno_mano_alterna", handbrake_toggle)
 	cfg.set_value("control", "leyenda", show_legend)
+	cfg.set_value("control", "cuadro_compacto", compact_dash)
+	cfg.set_value("version", "hud", 2)
 	cfg.set_value("audio", "volumen", volume)
 	cfg.set_value("version", "teclas", 2)
 	cfg.set_value("video", "zoom", zoom)

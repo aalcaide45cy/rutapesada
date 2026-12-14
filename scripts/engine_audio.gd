@@ -207,6 +207,13 @@ func gear_clunk() -> void:
 	_clunk = 1.0
 	_clunk_t = 0.0
 
+## Campanilla de dos notas: caja entregada / dinero cobrado.
+var _chime := 0.0
+var _chime_t := 0.0
+func chime() -> void:
+	_chime = 1.0
+	_chime_t = 0.0
+
 func click() -> void:
 	_click = 1.0
 
@@ -382,6 +389,11 @@ func fill(n: int, delta: float) -> PackedVector2Array:
 			_clunk_t += 1.0 / RATE
 			o += (sin(TAU * 95.0 * _clunk_t) + 0.4 * sin(TAU * 410.0 * _clunk_t)) * _clunk * 0.18
 			_clunk *= 0.9991
+		if _chime > 0.002:
+			_chime_t += 1.0 / RATE
+			var f := 1318.5 if _chime_t > 0.09 else 987.8
+			o += (sin(TAU * f * _chime_t) + 0.3 * sin(TAU * f * 2.0 * _chime_t)) * _chime * 0.1
+			_chime *= 0.99975
 		# Relé del intermitente / clics
 		if _click > 0.002:
 			o += noise * _click * 0.14

@@ -304,7 +304,37 @@ func finish_job(res: Dictionary) -> Dictionary:
 		elif limit > 0.0 and frac >= 0.99:
 			var bonus := int(job.reward * 0.15)
 			pay += bonus
+			out.bonus = bonus
 			notes.append("Entrega a tiempo (%s de %s): +15 %% (+%s)" % [UiKit.time_text(float(res.get("seconds", 0))), UiKit.time_text(limit), UiKit.money_text(bonus)])
+	# Valoración de 0 a 3 estrellas: carga entera, sin multas, y sin daños ni retraso
+	var stars := 0
+	var star_notes: PackedStringArray = []
+	if not res.get("abandoned", false):
+		var trip_r: Dictionary = res.get("trip", {})
+		var late_r := float(job.get("time_limit", 0)) > 0.0 and float(res.get("seconds", 0)) > float(job.get("time_limit", 0))
+		stars = 3
+		if frac < 0.999:
+			stars -= 1
+			star_notes.append("Una estrella menos: no llegó toda la carga")
+		if int(trip_r.get("fines_total", 0)) > 0:
+			stars -= 1
+			star_notes.append("Una estrella menos: multas en ruta")
+		if float(res.get("damage", 0.0)) >= 8.0 or late_r:
+			stars -= 1
+			star_notes.append("Una estrella menos: " + ("entrega fuera de plazo" if late_r else "camión dañado"))
+		# Racha de entregas perfectas: +5 % por cada una seguida, hasta +15 %
+		var streak := int(data.get("streak", 0)) + 1 if stars == 3 else 0
+		data.streak = streak
+		if streak >= 2:
+			var sbonus := int(job.reward * 0.05 * mini(streak - 1, 3))
+			pay += sbonus
+			out.streak_bonus = sbonus
+			out.streak = streak
+		data.stars = int(data.get("stars", 0)) + stars
+	else:
+		data.streak = 0
+	out.stars = stars
+	out.star_notes = star_notes
 	var net := pay - penalty
 	data.money = money() + net
 	data.earned = int(data.get("earned", 0)) + maxi(0, net)

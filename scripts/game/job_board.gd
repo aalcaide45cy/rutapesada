@@ -29,7 +29,7 @@ static func refresh_all(data: Dictionary) -> void:
 			list.append(make_job(m, int(data.get("jobs_done", 0)) + list.size()))
 		for j in list:   # partidas de antes: los plazos se calculaban a 35 km/h en todas las zonas
 			if float(j.get("time_limit", 0)) > 0.0:
-				j.time_limit = maxf(float(j.time_limit), deadline(m))
+				j.time_limit = maxf(float(j.time_limit), deadline(MapDB.for_job(j)))
 		board[m.id] = list
 	data.board = board
 
@@ -48,6 +48,11 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	var c: Array = CARGO[rng.randi() % CARGO.size()]
+	# Distancia: sobre todo rutas cortas y medias; de vez en cuando una larga, mejor pagada
+	var dr := rng.randf()
+	var dist := "corta" if dr < 0.45 else ("media" if dr < 0.8 else "larga")
+	var full := m
+	m = MapDB.scaled(full, float(MapDB.DIST[dist][0]))
 	var per_t := snappedf(rng.randf_range(c[1].x, c[1].y), 0.1)
 	# En los mapas difíciles las cargas tienden a ser más pesadas
 	per_t = snappedf(per_t * lerpf(0.75, 1.25, clampf((float(m.pay) - 1.0) / 2.4, 0.0, 1.0)), 0.1)
@@ -73,6 +78,9 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 		"uid": "%s-%d-%d" % [m.id, seed_n, rng.randi() % 100000],
 		"seed": rng.randi() & 0x7fffffff,              # ruta procedimental propia de este encargo
 		"map": m.id,
+		"dist": dist,
+		"len_k": float(MapDB.DIST[dist][0]),
+		"km": snappedf(MapDB.route_km(m), 0.1),
 		"cargo": c[0],
 		"crate_t": per_t,
 		"crates": CRATES,

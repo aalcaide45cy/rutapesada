@@ -75,7 +75,12 @@ var _runaway_t := 0.0
 var _runaway_msg := 0.0
 var auto_park := false                    # freno de estacionamiento echado solo al apagar el motor
 var trip_pc: TripComputer                 # ordenador de a bordo (Tab)
-var _adj_hold := -1.0                     # tiempo con + / − mantenido (-1 = suelto)
+var _adj_hold := -1.0
+var traffic: Traffic                      # camiones del carril contrario (decorado vivo)
+var _zoom_f := 1.0                        # zoom de la cámara filtrado (se abre con la velocidad)
+var _shake := 0.0                         # sacudida de la cámara por golpes
+var _dust: Array[CPUParticles2D] = []     # polvo / agua / nieve que levantan las ruedas
+var _cash_shown := -1.0                   # dinero que enseña el HUD (cuenta hacia el real)                     # tiempo con + / − mantenido (-1 = suelto)
 
 # Modos para pruebas / grabación
 var autopilot := false
@@ -165,6 +170,11 @@ func _ready() -> void:
 	add_child(rules)
 	rules.setup(self, hud_root)
 	rules.build_world(self)
+	if not flat_test and Settings.effects > 0:
+		traffic = Traffic.new()
+		traffic.main = self
+		traffic.density = {"asfalto": 1.0, "tierra": 0.5, "arena": 0.4, "nieve": 0.5, "barro": 0.3}.get(map.get("surface", "tierra"), 0.5)
+		add_child(traffic)
 	route_bar.rules = rules
 	sys.fuel_time_k = rules.fuel_time_k()
 	sys.grade_at = func(gx: float) -> float: return (height_at(gx - 400.0) - height_at(gx + 400.0)) / 800.0
@@ -286,7 +296,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		sys.toggle_limiter_auto()
 		_save_limiter()
 	elif event.is_action("trip_computer"):
+		if dash.compact:               # las páginas del ordenador salen en el cuadro completo
+			Settings.compact_dash = false
+			Settings.save()
+			_apply_dash_mode()
 		trip_pc.next_page()
+	elif event.is_action("dash_mode"):
+		Settings.compact_dash = not Settings.compact_dash
+		Settings.save()
+		_apply_dash_mode()
 	elif event.is_action("susp_preset"):
 		sys.cycle_suspension_preset()
 	elif event.is_action("lights"):
@@ -542,7 +560,8 @@ func _spawn_vehicle(truck_pos: Vector2) -> void:
 	if not "--noattach" in OS.get_cmdline_user_args(): _attach()
 	start_x = truck.chassis.global_position.x
 	cam = Camera2D.new()
-	cam.zoom = Vector2(Settings.zoom, Settings.zoom)
+	_zoom_f = Settings.zoom * 1.22
+	cam.zoom = Vector2(_zoom_f, _zoom_f)
 	cam.position_smoothing_enabled = true
 	cam.position_smoothing_speed = 4.0
 	cam.limit_left = int(WORLD_X.x)
@@ -775,6 +794,7 @@ func _remove_crate(c: RigidBody2D, ok: bool) -> void:
 	c.collision_mask = Util.L_TERRAIN
 	if ok:
 		delivered += 1
+		audio.chime()
 		if job.is_empty():
 			money += PAY_PER_CRATE
 			show_msg("+$%d  Caja entregada" % PAY_PER_CRATE)
@@ -934,7 +954,17 @@ func _process(delta: float) -> void:
 					set_meta("shot" + t.replace(".", "_"), true)
 					get_viewport().get_texture().get_image().save_png(OS.get_cache_dir().path_join("shot_%s.png") % t)
 	# Cámara algo por debajo del camión: así el camión queda en la parte libre de la pantalla, sobre el cuadro
-	var target := truck.chassis.global_position + Vector2(truck.chassis.linear_velocity.x * 0.35, -40.0 + 95.0 / cam.zoom.y)
+	# Zoom: cerca del camión al maniobrar y más abierto al coger velocidad (se ve venir la carretera)
+	var kmh_cam := absf(truck.speed()) / TruckSystems.PX_PER_KMH
+	var zoom_goal := Settings.zoom * lerpf(1.22, 0.92, smoothstep(8.0, 70.0, kmh_cam))
+	_zoom_f = lerpf(_zoom_f, zoom_goal, clampf(delta * 0.9, 0.0, 1.0))
+	cam.zoom = Vector2(_zoom_f, _zoom_f)
+	# Sacudida por baches y golpes en los bajos
+	if Settings.effects > 0:
+		_shake = maxf(_shake * exp(-delta * 7.0), maxf(truck.bump * 0.8, obstacles.scrape * 0.5))
+		cam.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake * 7.0 if _shake > 0.02 else Vector2.ZERO
+	_update_dust()
+	var target := truck.chassis.global_position + Vector2(truck.chassis.linear_velocity.x * 0.35, -40.0 + (dash.cur_h() - 127.0) / cam.zoom.y)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--cam="):         # pruebas: mirar otro punto de la ruta (capturas)
 			var cp := a.substr(6).split(",")
@@ -947,7 +977,9 @@ func _process(delta: float) -> void:
 	dash.trailer_load = trailer.axle_load()
 	dash.speed_limit = rules.limit
 	var n := crates_in_bed()
-	hud_vals["money"].text = UiKit.money_text(_cash())
+	var cash := float(_cash())
+	_cash_shown = cash if _cash_shown < 0.0 else move_toward(_cash_shown, cash, maxf(40.0, absf(cash - _cash_shown) * 3.0) * delta)
+	hud_vals["money"].text = UiKit.money_text(int(round(_cash_shown)))
 	if job.is_empty():
 		hud_vals["job"].text = ("Lleva %d cajas a DESCARGA" % n) if n > 0 else "Carga cajas en el pórtico de CARGA"
 	else:
@@ -979,7 +1011,7 @@ func _process(delta: float) -> void:
 			p.reset_size()                 # que el recuadro se ajuste al texto (crece y encoge)
 			var cx := minf(w * 0.5, free_w * 0.5)
 			p.position.x = maxf(8.0, cx - p.size.x * 0.5)
-			p.position.y = h - (Dashboard.H + (14.0 if p == guide_panel else 66.0)) - p.size.y
+			p.position.y = h - (dash.cur_h() + (14.0 if p == guide_panel else 66.0)) - p.size.y
 	hud_vals["load"].text = "%d cajas" % n
 	hud_vals["deliv"].text = str(delivered)
 	hud_vals["lost"].text = str(lost)
@@ -1099,6 +1131,9 @@ func _guide_text() -> String:
 		var db: float = bx - x
 		if db > -200.0 and db < 2600.0:
 			tip = _bridge_tip(maxf(0.0, db))
+	var nw := rules.next_works(x)
+	if tip == "" and not nw.is_empty() and float(nw.d) < 2000.0:
+		tip = "  ·  " + ["semáforo de obras en verde a %s", "[color=#ffd24a]semáforo en ámbar a %s: frena[/color]", "[color=#ff6b5a]semáforo en ROJO a %s: para antes de la línea[/color]"][int(nw.state)] % _metres_text(float(nw.d))
 	if tip == "" and truck.low_range and truck.gear >= 6 and absf(rad_to_deg(truck.chassis.rotation)) < 3.0:
 		tip = "  ·  reductora puesta: en llano, para y quítala (%s) para ir más rápido" % _k("toggle_range")
 	if tip == "" and sys.drive_min > RouteRules.TACHO_WARN_MIN:
@@ -1138,7 +1173,7 @@ func _build_hud() -> void:
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", HudTheme.panel(10, 14.0, HudTheme.ACCENT))
 	card.position = Vector2(14, 14)
-	card.custom_minimum_size = Vector2(300, 0)
+	card.custom_minimum_size = Vector2(280, 0)
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(card)
 	var vb := VBoxContainer.new()
@@ -1163,10 +1198,18 @@ func _build_hud() -> void:
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 0)
 	vb.add_child(grid)
-	for k in [["dist", "Recorrido"], ["load", "Carga"], ["deliv", "Entregadas"], ["lost", "Perdidas"], ["trailer", "Remolque"], ["tilt", "Basculante"], ["surf", "Firme"], ["tyre", "Neumáticos"]]:
-		grid.add_child(HudTheme.label(k[1], 13, HudTheme.INK_DIM))
+	# En la tarjeta solo lo que cambia la conducción: carga, firme y neumático. El resto de datos
+	# (recorrido, entregadas, basculante…) se siguen calculando pero van en el ordenador de a bordo.
+	var hidden := Control.new()
+	hidden.visible = false
+	root.add_child(hidden)
+	for k in [["dist", "Recorrido"], ["load", "Carga"], ["deliv", "Entregadas"], ["lost", "Pérdidas"], ["trailer", "Remolque"], ["tilt", "Basculante"], ["surf", "Firme"], ["tyre", "Neumáticos"]]:
 		hud_vals[k[0]] = HudTheme.label("", 14, HudTheme.INK, HudTheme.FONT_SEMI)
-		grid.add_child(hud_vals[k[0]])
+		if k[0] in ["load", "lost", "surf", "tyre"]:
+			grid.add_child(HudTheme.label(k[1], 13, HudTheme.INK_DIM))
+			grid.add_child(hud_vals[k[0]])
+		else:
+			hidden.add_child(hud_vals[k[0]])
 	var help := HudTheme.label("", 12, HudTheme.INK_FAINT)
 	help.name = "Help"
 	vb.add_child(help)
@@ -1176,8 +1219,8 @@ func _build_hud() -> void:
 	route_bar = RouteBar.new()
 	route_bar.main = self
 	route_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	route_bar.offset_left = 356
-	route_bar.offset_right = -164
+	route_bar.offset_left = 336
+	route_bar.offset_right = -124
 	route_bar.offset_top = 12
 	route_bar.offset_bottom = 12 + RouteBar.H
 	root.add_child(route_bar)
@@ -1189,7 +1232,7 @@ func _build_hud() -> void:
 	guide_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	guide_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	guide_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	guide_panel.offset_bottom = -(Dashboard.H + 14.0)
+	guide_panel.offset_bottom = -(Dashboard.H_COMPACT + 14.0)
 	guide_panel.offset_top = guide_panel.offset_bottom
 	root.add_child(guide_panel)
 	guide = RichTextLabel.new()
@@ -1211,7 +1254,7 @@ func _build_hud() -> void:
 	msg_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	msg_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	msg_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	msg_panel.offset_bottom = -(Dashboard.H + 66.0)
+	msg_panel.offset_bottom = -(Dashboard.H_COMPACT + 66.0)
 	msg_panel.modulate.a = 0.0
 	root.add_child(msg_panel)
 	msg = HudTheme.label("", 19, HudTheme.INK, HudTheme.FONT_SEMI)
@@ -1226,9 +1269,9 @@ func _build_hud() -> void:
 	dash.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	dash.offset_left = 6
 	dash.offset_right = -6
-	dash.offset_top = -Dashboard.H - 6.0
 	dash.offset_bottom = -6.0
 	root.add_child(dash)
+	_apply_dash_mode()
 
 	# Ordenador de a bordo (Tab): sus páginas salen en la pantalla central del cuadro
 	trip_pc = TripComputer.new()
@@ -1288,14 +1331,72 @@ func _build_hud() -> void:
 	truck.air_purged.connect(func(): audio.air_hiss(0.5))
 	truck.brake_released.connect(audio.air_hiss)
 
+## Cuadro compacto o completo (F3): cambia el alto del cuadro; la guía y la cámara lo siguen.
+func _apply_dash_mode() -> void:
+	dash.compact = Settings.compact_dash
+	dash.custom_minimum_size = Vector2(Dashboard.W, dash.cur_h())
+	dash.offset_top = -dash.cur_h() - 6.0
+	dash.queue_redraw()
+
+## Polvo, arena, nieve o agua que levantan las ruedas motrices y las del remolque.
+func _update_dust() -> void:
+	if Settings.effects <= 0:
+		return
+	var src: Array[RigidBody2D] = [truck.wheels[0]]
+	if trailer.wheels.size() > 0:
+		src.append(trailer.wheels[0])
+	if _dust.is_empty():
+		for i in src.size():
+			var d := CPUParticles2D.new()
+			d.texture = VehicleArt.smoke_texture()
+			d.amount = 26 if Settings.effects >= 2 else 12
+			d.lifetime = 0.9
+			d.local_coords = false
+			d.direction = Vector2(-1, -0.55)
+			d.spread = 22.0
+			d.gravity = Vector2(0, 60)
+			d.initial_velocity_min = 40.0
+			d.initial_velocity_max = 110.0
+			d.scale_amount_min = 0.25
+			d.scale_amount_max = 0.6
+			var cu := Curve.new()
+			cu.add_point(Vector2(0, 0.5))
+			cu.add_point(Vector2(1, 1.6))
+			d.scale_amount_curve = cu
+			var g := Gradient.new()
+			g.set_color(0, Color(1, 1, 1, 0.55))
+			g.set_color(1, Color(1, 1, 1, 0.0))
+			d.color_ramp = g
+			d.z_index = 3
+			d.emitting = false
+			add_child(d)
+			_dust.append(d)
+	var v := truck.speed()
+	var kmh := absf(v) / TruckSystems.PX_PER_KMH
+	var wet: float = env.rain if env else 0.0
+	var loose := surface != "asfalto"
+	# En asfalto seco solo se levanta humo al patinar o al clavar frenos; mojado, agua pulverizada
+	var spin := absf(truck.wheel_spin()) * Truck.WHEEL_R
+	var slip := clampf((absf(spin - absf(v)) - 40.0) / 200.0, 0.0, 1.0)
+	var amt := clampf(kmh / 45.0, 0.0, 1.0) * (1.0 if loose else wet) + slip
+	var col: Color = Tyres.SURFACES.get(surface, Tyres.SURFACES.asfalto).color
+	if not loose:
+		col = Color(0.85, 0.9, 0.95) if wet > 0.1 and slip < 0.3 else Color(0.8, 0.8, 0.8)
+	for i in _dust.size():
+		var w: RigidBody2D = src[i]
+		var d := _dust[i]
+		var on_ground := w.global_position.y + Truck.WHEEL_R + 8.0 > height_at(w.global_position.x)
+		d.global_position = w.global_position + Vector2(-8.0 * signf(v), Truck.WHEEL_R - 3.0)
+		d.direction = Vector2(-signf(v) if absf(v) > 5.0 else -1.0, -0.55)
+		d.modulate = Color(col.lightened(0.12), clampf(amt, 0.0, 1.0) * (0.75 if i == 0 else 0.55))
+		d.emitting = on_ground and amt > 0.08 and (i == 0 or slip < 0.5)
+
 func _refresh_legend() -> void:
-	if cam:
-		cam.zoom = Vector2(Settings.zoom, Settings.zoom)
 	if not legend_label:
 		return
 	legend_panel.visible = Settings.show_legend
 	if legend_tab:
-		legend_tab.text = ("▾ Ocultar teclas (%s)" if Settings.show_legend else "▸ Mostrar teclas (%s)") % Settings.keys_text("legend")
+		legend_tab.text = ("▾ Teclas (%s)" if Settings.show_legend else "▸ Teclas (%s)") % Settings.keys_text("legend")
 	var cols_txt := ["", ""]
 	for gi in Settings.GROUPS.size():
 		var g = Settings.GROUPS[gi]
@@ -1399,6 +1500,7 @@ func _autopilot(delta: float) -> Array:
 					if ds < 40.0:
 						ap_state = "service"; ap_timer = 0.0
 				vmax = minf(vmax, obstacles.approach_limit(truck.chassis.global_position.x + 160.0))
+				vmax = minf(vmax, rules.works_speed(tx))
 				# Montículo: como un conductor, llegar despacio y en marcha corta (con par), no lanzado en 8ª
 				for mx in obstacles.mounds:
 					if tx > mx - 1100.0 and trailer.frame.global_position.x < mx + 300.0:
@@ -1470,11 +1572,14 @@ func _setup_job() -> void:
 	job = Game.current_job if Game.has_game() else {}
 	if not job.is_empty():
 		spec = Game.active_spec()
-		map = MapDB.get_map(job.map)
+		map = MapDB.for_job(job)
 	elif "--map" in str(OS.get_cmdline_user_args()):
 		for a in OS.get_cmdline_user_args():
 			if a.begins_with("--map="):
 				map = MapDB.get_map(a.substr(6))
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("--dist="):         # pruebas: corta / media / larga
+				map = MapDB.scaled(map, float(MapDB.DIST[a.substr(7)][0]))
 		for a in OS.get_cmdline_user_args():
 			if a.begins_with("--truck="):
 				spec = TruckDB.get_spec(a.substr(8))
