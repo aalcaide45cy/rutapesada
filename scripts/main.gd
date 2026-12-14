@@ -76,6 +76,9 @@ var _runaway_msg := 0.0
 var auto_park := false                    # freno de estacionamiento echado solo al apagar el motor
 var trip_pc: TripComputer                 # ordenador de a bordo (Tab)
 var _adj_hold := -1.0
+var trailer_kind := "volquete"            # remolque del encargo (según la carga)
+var cargo_art := -1                       # dibujo de los bultos (-1 = caja de madera)
+var _unload_t := 0.0                      # descarga en el muelle (remolques que no basculan)
 var traffic: Traffic                      # camiones del carril contrario (decorado vivo)
 var _zoom_f := 1.0                        # zoom de la cámara filtrado (se abre con la velocidad)
 var _shake := 0.0                         # sacudida de la cámara por golpes
@@ -555,6 +558,7 @@ func _spawn_vehicle(truck_pos: Vector2) -> void:
 	truck.build(truck_pos)
 	trailer = Trailer.new()
 	add_child(trailer)
+	trailer.kind = trailer_kind
 	trailer.build(truck_pos + truck.hitch_local - Trailer.HITCH_LOCAL)
 	if not spec.is_empty():
 		_light_pos = VehicleArt.skin_truck_spec(truck, spec)
@@ -767,7 +771,9 @@ func _spawn_crate(pos: Vector2, rot: float, mass := 0.6) -> void:
 	c.physics_material_override = Util.material(0.5)
 	c.set_meta("idle", 0.0)
 	Util.add_box(c, Vector2(32, 32), Vector2.ZERO, Color.WHITE, false)
-	VehicleArt.skin_crate(c)
+	VehicleArt.skin_crate(c, 32.0, cargo_art)
+	if trailer_kind == "cisterna":
+		c.visible = false                 # líquido: va dentro de la cisterna
 	add_child(c)
 	crates.append(c)
 
@@ -961,7 +967,10 @@ func _physics_process(delta: float) -> void:
 		show_msg("Para bascular, engancha el remolque (%s) y arranca el motor: la hidráulica va con la toma de fuerza" % Settings.keys_text("hitch"))
 	if not dump:
 		_dump_warned = false
-	trailer.set_dump(dump and can_dump)
+	if trailer.tips():
+		trailer.set_dump(dump and can_dump)
+	else:
+		_dock_unload(delta, dump)
 	trailer.hydraulics_on = can_dump
 	trailer.set_ride_lift(truck.susp_len - Truck.SUSP_DEFAULT, delta)
 	_update_crates(delta)
@@ -974,6 +983,28 @@ func _physics_process(delta: float) -> void:
 		print("EJES t=%.1f x=%.0f v=%.0f kmh=%.0f ax=%.1f/%.1f len=%s susp=%.1f tgt=%.1f rot=%.1f tr=%.1f" % [sim_time, truck.chassis.global_position.x, truck.speed(), truck.speed() / TruckSystems.PX_PER_KMH, ax[0], ax[1], ",".join(ln), truck.susp_len, truck.susp_target, rad_to_deg(truck.chassis.rotation), rad_to_deg(trailer.frame.rotation)])
 	if test_log and Engine.get_physics_frames() % 60 == 0:
 		print("air=%.1f gear=%s rpm=%d susp=%.0f t=%.1f x=%.0f y=%.0f rot=%.0f v=%.0f bedtilt=%.1f crates=%d inbed=%d deliv=%d lost=%d state=%s low=%s cl=%.2f thr=%.2f pf=%.2f dmg=%d hold=%.1f sb=%s spin=%.1f/%.1f/%.1f st=%.2f ld=%.2f bo=%.2f c=%d/%d" % [truck.air_min(), truck.gear_name(), truck.rpm, truck.susp_len, sim_time, truck.chassis.global_position.x, truck.chassis.global_position.y, rad_to_deg(truck.chassis.rotation), truck.speed(), trailer.bed_tilt_deg(), crates.size(), crates_in_bed(), delivered, lost, ap_state, truck.low_range, truck.clutch, truck.throttle_pedal, truck.power_factor, int(sys.damage_total()), truck.hill_hold, truck.spring_brake, truck.wheels[0].angular_velocity, truck.wheels[1].angular_velocity, truck.spin_f, truck.shift_timer, truck.load_signal, truck.boost, truck.wheels[0].get_contact_count(), truck.wheels[1].get_contact_count()])
+
+## Plataforma, caja y cisterna: parado en la zona de descarga y manteniendo la tecla, el muelle
+## saca un bulto cada poco (la cisterna se bombea por compartimentos).
+func _dock_unload(delta: float, want: bool) -> void:
+	var stopped := absf(truck.speed()) < 12.0
+	if not want or crates_in_bed() == 0:
+		_unload_t = 0.0
+		return
+	if not _in_zone(trailer.bed_center_global().x, PAD_ZONE) or not stopped:
+		if not _dump_warned:
+			_dump_warned = true
+			show_msg("Para con el remolque dentro de la zona de DESCARGA para descargar")
+		return
+	_unload_t += delta
+	if _unload_t >= 0.7:
+		_unload_t = 0.0
+		for c: RigidBody2D in crates:
+			if is_instance_valid(c) and trailer.bed_area.overlaps_body(c):
+				_remove_crate(c, true)
+				c.freeze = true            # lo saca el muelle: sube y se desvanece, no cae por el suelo
+				create_tween().tween_property(c, "position:y", c.position.y - 46.0, 0.8)
+				break
 
 ## Masa del conjunto (tractora + remolque enganchado + carga) para que la caja elija marchas.
 func _train_mass() -> float:
@@ -1163,6 +1194,8 @@ func _guide_text() -> String:
 	if _in_zone(bed_x, PAD_ZONE):
 		if v > 25.0:
 			return head + "para con el remolque dentro de la zona de DESCARGA (%s)" % _k("brake")
+		if not trailer.tips():
+			return head + "mantén %s para descargar en el muelle (%d por sacar)" % [_k("dump"), in_bed]
 		return head + "mantén %s para bascular y descargar en la zona" % _k("dump")
 	if bed_x > PAD_ZONE.y:
 		return head + "te has pasado la DESCARGA: recula %s con %s" % [_metres_text(bed_x - PAD_ZONE.y), _k("reverse")]
@@ -1471,6 +1504,8 @@ func _autopilot(delta: float) -> Array:
 	match ap_state:
 		"load":
 			# Avanza desde la nave hasta tener el remolque bajo el pórtico, para y carga
+			if not loaded_once and "--cargado" in OS.get_cmdline_user_args():  # pruebas: capturas con carga desde el primer segundo
+				load_cargo()
 			if not ap_air_ok:
 				ap_air_ok = truck.air_min() > Truck.AIR_SPRING + 0.3 and ap_timer > 1.0
 				return [0.0, true, false]
@@ -1589,7 +1624,7 @@ func _autopilot(delta: float) -> Array:
 				ap_state = "dump"; ap_timer = 0.0
 			return [0.0, true, false]
 		"dump":
-			if ap_timer > 4.5:
+			if ap_timer > 4.5 and (trailer.tips() or crates_in_bed() == 0 or ap_timer > 20.0):
 				ap_state = "lower"; ap_timer = 0.0
 			return [0.0, true, true]
 		"lower":
@@ -1632,6 +1667,15 @@ func _setup_job() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--truck=") and spec.is_empty():
 			spec = TruckDB.get_spec(a.substr(8))
+	if not job.is_empty():
+		var ci := JobBoard.cargo_info(str(job.get("cargo", "")))
+		trailer_kind = ci.trailer
+		cargo_art = int(ci.art)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--carga-tipo="):   # pruebas: nombre de la carga (elige remolque y dibujo)
+			var ci2 := JobBoard.cargo_info(a.substr(13))
+			trailer_kind = ci2.trailer
+			cargo_art = int(ci2.art)
 	var length: float = map.get("length", 10200.0)
 	# Ruta procedimental: cada encargo trae su semilla (la misma semilla = la misma ruta)
 	var seed_v := int(job.get("seed", MapDB.seed_for(map)))

@@ -309,7 +309,7 @@ func _job_card(job: Dictionary, spec: Dictionary, up: Dictionary) -> Control:
 		tags.append("PLAZO %s" % UiKit.time_text(float(job.time_limit)))
 	txt.add_child(HudTheme.label("%s · %s t%s" % [job.cargo, str(job.weight_t), ("   [" + " · ".join(tags) + "]") if tags.size() > 0 else ""], 20, HudTheme.INK, HudTheme.FONT_SEMI))
 	var jm := MapDB.for_job(job)
-	txt.add_child(HudTheme.label("%s · %.1f km   ·   %s" % [MapDB.DIST.get(job.get("dist", "larga"), MapDB.DIST.larga)[1], MapDB.route_km(jm), JobBoard.req_text(job)], 15, HudTheme.INK_DIM))
+	txt.add_child(HudTheme.label("%s · %.1f km   ·   %s" % [JobBoard.TRAILERS[JobBoard.cargo_info(job.cargo).trailer] + " · " + MapDB.DIST.get(job.get("dist", "larga"), MapDB.DIST.larga)[1], MapDB.route_km(jm), JobBoard.req_text(job)], 15, HudTheme.INK_DIM))
 	if not fails.is_empty():
 		var f := HudTheme.label("Tu camión no cumple: " + ", ".join(fails), 15, HudTheme.BAD)
 		f.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

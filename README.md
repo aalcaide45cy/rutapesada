@@ -209,6 +209,16 @@ Para escuchar una demo grabada con la simulación: `godot --headless --fixed-fps
 - **Obras con semáforo:** una señal avisa 80 m antes. Con el semáforo en rojo hay que parar antes de la línea;
   saltárselo es una multa. La guía de abajo avisa del color al acercarte.
 
+## Remolques y cargas
+Cada mercancía viaja en su remolque, y el tablón de encargos lo indica delante de cada trabajo:
+- **Volquete** (grava, arena, piensos): se descarga basculando la caja en la zona de DESCARGA.
+- **Plataforma** (palés de ladrillo, bobinas de acero, maquinaria): la carga va a la vista y sin paredes; ojo con baches y frenazos.
+- **Caja cerrada** (electrodomésticos, cristal, fruta, medicinas): la carga va protegida, no se cae por arriba.
+- **Cisterna** (leche, gasóleo): la mercancía va dentro del depósito.
+
+La plataforma, la caja cerrada y la cisterna **no basculan**: para descargar, detén el camión en la zona de DESCARGA
+y mantén pulsada la tecla de bascular; el muelle va retirando la carga pieza a pieza.
+
 ## Resultado del encargo
 - Al volver a la base sale el balance del viaje con el desglose de lo cobrado y lo gastado, y una valoración de
   **0 a 3 estrellas**: se pierde una por carga que no llega, otra por multas y otra por daños o retraso.

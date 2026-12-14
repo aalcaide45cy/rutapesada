@@ -294,6 +294,9 @@ static func skin_trailer(trailer: Trailer) -> void:
 	# delante, la franja baja del costado + los dos testeros, para que las cajas se vean dentro.
 	var b := trailer.bed
 	hide_shapes(b)
+	if trailer.kind != "volquete":
+		_skin_body(trailer)
+		return
 	var bt := tex("bed.png")
 	var bk: float = Trailer.BED_LEN / bt.get_width()
 	var h: float = bt.get_height()
@@ -324,9 +327,46 @@ static func skin_trailer(trailer: Trailer) -> void:
 	helper.set_meta("gate", gate)
 	trailer.add_child(helper)
 
+## Carrocerías que no basculan: plataforma con estacas, caja abierta por el costado y cisterna.
+## [textura, alto en px de juego, fracción inferior que se dibuja por delante de la carga]
+const BODIES := {
+	"plataforma": ["body_flat.png", 0.0, 0.2],
+	"caja": ["body_box.png", 0.0, 0.1],
+	"cisterna": ["body_tank.png", 0.0, 1.0],
+}
+static func _skin_body(trailer: Trailer) -> void:
+	var b := trailer.bed
+	var d: Array = BODIES[trailer.kind]
+	var bt := tex(d[0])
+	var bk: float = (Trailer.BED_LEN + 6.0) / bt.get_width()
+	var h: float = bt.get_height()
+	var origin := Vector2(-3.0, -h * bk + 2.0)
+	var front_frac: float = d[2]
+	if front_frac < 1.0:
+		var back := sprite(b, bt, Z_BED_BACK)
+		back.scale = Vector2(bk, bk)
+		back.position = origin
+	var y0 := h * (1.0 - front_frac)
+	var front := sprite(b, bt, Z_BED_FRONT)
+	front.region_enabled = true
+	front.region_rect = Rect2(0, y0, bt.get_width(), h - y0)
+	front.scale = Vector2(bk, bk)
+	front.position = origin + Vector2(0, y0 * bk)
+
 # ---------------------------------------------------------------- carga
-static func skin_crate(c: RigidBody2D, size := 32.0) -> void:
+## Bultos de carga: hoja de 5 dibujos por fila (cargo_a.png = 0-4, cargo_b.png = 5-9); -1 = caja de madera.
+static func skin_crate(c: RigidBody2D, size := 32.0, art := -1) -> void:
 	hide_shapes(c)
+	if art >= 0:
+		var sheet := tex("cargo_a.png" if art < 5 else "cargo_b.png")
+		var cw := sheet.get_width() / 5.0
+		var sp := sprite(c, sheet, Z_CRATE)
+		sp.centered = true
+		sp.region_enabled = true
+		sp.region_rect = Rect2(cw * (art % 5), 0, cw, sheet.get_height())
+		var k := (size + 3.0) / maxf(cw, sheet.get_height())
+		sp.scale = Vector2(k, k)
+		return
 	var s := sprite(c, tex("crate.png"), Z_CRATE)
 	s.centered = true
 	s.scale = Vector2(size / s.texture.get_width(), size / s.texture.get_height())
