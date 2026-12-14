@@ -66,6 +66,10 @@ func setup(m: Node, hud_root: Control) -> void:
 	map = main.map
 	pay_k = float(map.get("pay", 1.0))
 	drive_rate = TruckSystems.DRIVE_LIMIT_MIN / float(map.get("tacho_s", 600.0))
+	# Rutas cortas y medias: el tacógrafo corre en proporción a la distancia (si no, en las zonas lentas
+	# se agotaría antes de llegar a la primera área de servicio, o en rutas que no tienen ninguna)
+	var full_len := float(MapDB.get_map(map.get("id", "")).get("length", map.get("length", 1.0)))
+	drive_rate *= clampf(float(map.get("length", full_len)) / maxf(1.0, full_len), 0.25, 1.0)
 	stops = [{"x": (main.FUEL_ZONE.x + main.FUEL_ZONE.y) * 0.5, "kind": "fuel", "price": MapDB.FUEL_PRICE, "base": true}]
 	if not main.flat_test:
 		stops += MapDB.stops(map)

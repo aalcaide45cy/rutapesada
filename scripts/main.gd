@@ -222,6 +222,8 @@ func _ready() -> void:
 		add_child(load("res://tests/flow_test.gd").new())
 	if "--audio-demo" in args:
 		add_child(load("res://tests/audio_demo.gd").new())
+	if "--assist-test" in args:
+		add_child(load("res://tests/assist_test.gd").new())
 	if "--restart-test" in args:
 		add_child(load("res://tests/restart_test.gd").new())
 	if "--phys" in args:
@@ -231,7 +233,9 @@ func _ready() -> void:
 
 # ---------------------------------------------------------------- input
 func _unhandled_input(event: InputEvent) -> void:
-	if not (event is InputEventKey and event.pressed and not event.echo):
+	var is_key: bool = event is InputEventKey and event.pressed and not event.echo
+	var is_pad: bool = event is InputEventJoypadButton and event.pressed
+	if not (is_key or is_pad):
 		return
 	if event.is_action("hitch"):
 		toggle_hitch()
@@ -822,6 +826,42 @@ func refuel() -> void:
 	elif not handbrake:
 		show_msg("Pon el freno de mano (%s) para repostar" % Settings.keys_text("handbrake"))
 
+## Conducción asistida: al acelerar con el motor parado da el contacto y arranca; enciende las
+## luces al anochecer y los limpiaparabrisas cuando llueve (y los quita después).
+var _assist_t := 0.0
+var _auto_lights := false
+var _auto_wipers := false
+func _assist(delta: float, throttle: float) -> void:
+	_assist_t = maxf(0.0, _assist_t - delta)
+	if throttle > 0.0 and not truck.engine_running and not truck.cranking and _assist_t <= 0.0 \
+			and sys.fuel > 0.0 and not rules.pumping and not is_instance_valid(pause_menu):
+		_assist_t = 0.5
+		sys.ignition()
+		if sys.contact and not truck.cranking:
+			sys.preheat = 1.0              # asistida: sin esperar al precalentamiento
+			sys.ignition()
+	# Con el motor en marcha y aire suficiente, acelerar en punto muerto mete la D (caja automática)
+	if throttle > 0.0 and truck.engine_running and truck.auto_gearbox and truck.gear == 1 \
+			and truck.air_min() >= Truck.AIR_SPRING + 0.3 and _assist_t <= 0.0:
+		_assist_t = 0.5
+		truck.selector_up()
+	if not (sys.contact or truck.engine_running):
+		return
+	var dark := env.is_dark()
+	if dark and sys.lights_mode < 2:
+		sys.lights_mode = 2
+		_auto_lights = true
+	elif not dark and _auto_lights:
+		_auto_lights = false
+		sys.lights_mode = 0
+		sys.high_beam = false
+	if env.rain > 0.15 and sys.wipers == 0:
+		sys.wipers = 2 if env.rain > 0.6 else 1
+		_auto_wipers = true
+	elif env.rain < 0.05 and _auto_wipers:
+		_auto_wipers = false
+		sys.wipers = 0
+
 # ---------------------------------------------------------------- loop
 func _physics_process(delta: float) -> void:
 	sim_time += delta
@@ -831,6 +871,8 @@ func _physics_process(delta: float) -> void:
 	if autopilot:
 		var r := _autopilot(delta)
 		throttle = r[0]; brake = r[1]; dump = r[2]
+	if Settings.assist and not autopilot:
+		_assist(delta, throttle)
 	if auto_park and truck.engine_running and throttle > 0.0:
 		auto_park = false                  # arrancar y acelerar suelta el freno de estacionamiento automático
 		if Settings.handbrake_toggle and handbrake and not autopilot:
@@ -1074,6 +1116,8 @@ func _guide_text() -> String:
 	if not truck.engine_running:
 		if truck.cranking:
 			return head + "arrancando…"
+		if Settings.assist:
+			return head + "mantén %s para arrancar el motor y avanzar" % _k("accelerate")
 		if not sys.contact:
 			return head + "pulsa %s para dar el contacto (y otra vez para arrancar el motor)" % _k("ignition")
 		return head + "pulsa %s otra vez para arrancar el motor" % _k("ignition")

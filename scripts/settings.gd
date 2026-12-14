@@ -84,6 +84,7 @@ static var vol_sfx := 0.8
 static var vol_ambient := 0.7
 static var vol_music := 0.5
 # Juego
+static var assist := true                # conducción asistida: arranque, luces y limpias automáticos
 static var default_auto := true          # caja automática al empezar
 static var difficulty := 1               # 0 relajado, 1 normal, 2 realista (consumo y daños)
 # Limitador y ordenador de a bordo (se recuerdan entre partidas)
@@ -131,14 +132,34 @@ static func key_name(code: int) -> String:
 		KEY_TAB: return "Tab"
 	return OS.get_keycode_string(code)
 
+## Mando (fijo, además del teclado): gatillos para acelerar y frenar, y lo esencial en los botones.
+const PAD_BUTTONS := {
+	"handbrake": JOY_BUTTON_A, "dump": JOY_BUTTON_B, "hitch": JOY_BUTTON_X, "load": JOY_BUTTON_Y,
+	"shift_up": JOY_BUTTON_RIGHT_SHOULDER, "shift_down": JOY_BUTTON_LEFT_SHOULDER,
+	"menu": JOY_BUTTON_START, "ignition": JOY_BUTTON_BACK,
+	"susp_up": JOY_BUTTON_DPAD_UP, "susp_down": JOY_BUTTON_DPAD_DOWN,
+	"retarder": JOY_BUTTON_DPAD_LEFT, "lights": JOY_BUTTON_DPAD_RIGHT,
+	"refuel": JOY_BUTTON_RIGHT_STICK, "horn": JOY_BUTTON_LEFT_STICK,
+}
+const PAD_AXES := {"accelerate": JOY_AXIS_TRIGGER_RIGHT, "brake": JOY_AXIS_TRIGGER_LEFT}
+
 static func _set_keys(action: String, keys: Array) -> void:
 	if not InputMap.has_action(action):
-		InputMap.add_action(action)
+		InputMap.add_action(action, 0.2)
 	InputMap.action_erase_events(action)
 	for k in keys:
 		var ev := InputEventKey.new()
 		ev.physical_keycode = int(k)
 		InputMap.action_add_event(action, ev)
+	if PAD_BUTTONS.has(action):
+		var jb := InputEventJoypadButton.new()
+		jb.button_index = PAD_BUTTONS[action]
+		InputMap.action_add_event(action, jb)
+	if PAD_AXES.has(action):
+		var jm := InputEventJoypadMotion.new()
+		jm.axis = PAD_AXES[action]
+		jm.axis_value = 1.0
+		InputMap.action_add_event(action, jm)
 
 static func current_keys(action: String) -> Array:
 	var out := []
@@ -192,6 +213,7 @@ static func load_all() -> void:
 		vol_ambient = cfg.get_value("audio", "ambiente", vol_ambient)
 		vol_music = cfg.get_value("audio", "musica", vol_music)
 		default_auto = cfg.get_value("juego", "caja_auto", default_auto)
+		assist = cfg.get_value("juego", "asistida", assist)
 		difficulty = cfg.get_value("juego", "dificultad", difficulty)
 		limiter_on = cfg.get_value("juego", "limitador", limiter_on)
 		limiter_auto = cfg.get_value("juego", "limitador_auto", limiter_auto)
@@ -226,6 +248,7 @@ static func save() -> void:
 	cfg.set_value("audio", "ambiente", vol_ambient)
 	cfg.set_value("audio", "musica", vol_music)
 	cfg.set_value("juego", "caja_auto", default_auto)
+	cfg.set_value("juego", "asistida", assist)
 	cfg.set_value("juego", "dificultad", difficulty)
 	cfg.set_value("juego", "limitador", limiter_on)
 	cfg.set_value("juego", "limitador_auto", limiter_auto)
