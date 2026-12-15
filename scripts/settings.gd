@@ -47,6 +47,7 @@ const ACTIONS := [
 	["flip", "Enderezar camión", [KEY_T]],
 	["reset", "Reiniciar", [KEY_R]],
 	["legend", "Mostrar / ocultar leyenda", [KEY_F1]],
+	["dash_mode", "Cuadro compacto / completo", [KEY_F3]],
 	["music_next", "Música: siguiente tema", [KEY_F2]],
 	["menu", "Menú de opciones", [KEY_ESCAPE]],
 ]
@@ -59,7 +60,7 @@ const GROUPS := [
 	["SUSPENSIÓN NEUMÁTICA", ["susp_up", "susp_down", "susp_preset"]],
 	["LUCES Y ACCESORIOS", ["lights", "high_beam", "hazards", "beacon", "horn", "air_horn", "wipers"]],
 	["REMOLQUE Y CARGA", ["hitch", "load", "dump", "refuel", "repair", "assist"]],
-	["OTROS", ["trip_computer", "flip", "reset", "legend", "music_next", "menu"]],
+	["OTROS", ["trip_computer", "flip", "reset", "legend", "dash_mode", "music_next", "menu"]],
 ]
 
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
@@ -68,7 +69,8 @@ static var resolution := Vector2i(1280, 720)
 static var fullscreen := false
 static var handbrake_toggle := false     # false = mantener pulsado, true = pulsar para poner/quitar
 static var volume := 0.8
-static var show_legend := true
+static var show_legend := false     # la leyenda de teclas empieza plegada (F1)
+static var compact_dash := true      # cuadro compacto (F3 despliega el completo)
 static var zoom := 0.95                 # zoom de la cámara (más = camión más grande)
 # Gráficos
 static var vsync := true
@@ -82,6 +84,7 @@ static var vol_sfx := 0.8
 static var vol_ambient := 0.7
 static var vol_music := 0.5
 # Juego
+static var assist := true                # conducción asistida: arranque, luces y limpias automáticos
 static var default_auto := true          # caja automática al empezar
 static var difficulty := 1               # 0 relajado, 1 normal, 2 realista (consumo y daños)
 # Limitador y ordenador de a bordo (se recuerdan entre partidas)
@@ -129,14 +132,34 @@ static func key_name(code: int) -> String:
 		KEY_TAB: return "Tab"
 	return OS.get_keycode_string(code)
 
+## Mando (fijo, además del teclado): gatillos para acelerar y frenar, y lo esencial en los botones.
+const PAD_BUTTONS := {
+	"handbrake": JOY_BUTTON_A, "dump": JOY_BUTTON_B, "hitch": JOY_BUTTON_X, "load": JOY_BUTTON_Y,
+	"shift_up": JOY_BUTTON_RIGHT_SHOULDER, "shift_down": JOY_BUTTON_LEFT_SHOULDER,
+	"menu": JOY_BUTTON_START, "ignition": JOY_BUTTON_BACK,
+	"susp_up": JOY_BUTTON_DPAD_UP, "susp_down": JOY_BUTTON_DPAD_DOWN,
+	"retarder": JOY_BUTTON_DPAD_LEFT, "lights": JOY_BUTTON_DPAD_RIGHT,
+	"refuel": JOY_BUTTON_RIGHT_STICK, "horn": JOY_BUTTON_LEFT_STICK,
+}
+const PAD_AXES := {"accelerate": JOY_AXIS_TRIGGER_RIGHT, "brake": JOY_AXIS_TRIGGER_LEFT}
+
 static func _set_keys(action: String, keys: Array) -> void:
 	if not InputMap.has_action(action):
-		InputMap.add_action(action)
+		InputMap.add_action(action, 0.2)
 	InputMap.action_erase_events(action)
 	for k in keys:
 		var ev := InputEventKey.new()
 		ev.physical_keycode = int(k)
 		InputMap.action_add_event(action, ev)
+	if PAD_BUTTONS.has(action):
+		var jb := InputEventJoypadButton.new()
+		jb.button_index = PAD_BUTTONS[action]
+		InputMap.action_add_event(action, jb)
+	if PAD_AXES.has(action):
+		var jm := InputEventJoypadMotion.new()
+		jm.axis = PAD_AXES[action]
+		jm.axis_value = 1.0
+		InputMap.action_add_event(action, jm)
 
 static func current_keys(action: String) -> Array:
 	var out := []
@@ -175,7 +198,10 @@ static func load_all() -> void:
 		fullscreen = cfg.get_value("video", "pantalla_completa", fullscreen)
 		handbrake_toggle = cfg.get_value("control", "freno_mano_alterna", handbrake_toggle)
 		volume = cfg.get_value("audio", "volumen", volume)
-		show_legend = cfg.get_value("control", "leyenda", show_legend)
+		# Ajustes de antes de la pantalla limpia: la leyenda vuelve a empezar plegada (una sola vez)
+		if cfg.get_value("version", "hud", 1) >= 2:
+			show_legend = cfg.get_value("control", "leyenda", show_legend)
+			compact_dash = cfg.get_value("control", "cuadro_compacto", compact_dash)
 		zoom = cfg.get_value("video", "zoom", zoom)
 		vsync = cfg.get_value("video", "vsync", vsync)
 		max_fps = cfg.get_value("video", "max_fps", max_fps)
@@ -187,6 +213,7 @@ static func load_all() -> void:
 		vol_ambient = cfg.get_value("audio", "ambiente", vol_ambient)
 		vol_music = cfg.get_value("audio", "musica", vol_music)
 		default_auto = cfg.get_value("juego", "caja_auto", default_auto)
+		assist = cfg.get_value("juego", "asistida", assist)
 		difficulty = cfg.get_value("juego", "dificultad", difficulty)
 		limiter_on = cfg.get_value("juego", "limitador", limiter_on)
 		limiter_auto = cfg.get_value("juego", "limitador_auto", limiter_auto)
@@ -205,6 +232,8 @@ static func save() -> void:
 	cfg.set_value("video", "pantalla_completa", fullscreen)
 	cfg.set_value("control", "freno_mano_alterna", handbrake_toggle)
 	cfg.set_value("control", "leyenda", show_legend)
+	cfg.set_value("control", "cuadro_compacto", compact_dash)
+	cfg.set_value("version", "hud", 2)
 	cfg.set_value("audio", "volumen", volume)
 	cfg.set_value("version", "teclas", 2)
 	cfg.set_value("video", "zoom", zoom)
@@ -219,6 +248,7 @@ static func save() -> void:
 	cfg.set_value("audio", "ambiente", vol_ambient)
 	cfg.set_value("audio", "musica", vol_music)
 	cfg.set_value("juego", "caja_auto", default_auto)
+	cfg.set_value("juego", "asistida", assist)
 	cfg.set_value("juego", "dificultad", difficulty)
 	cfg.set_value("juego", "limitador", limiter_on)
 	cfg.set_value("juego", "limitador_auto", limiter_auto)

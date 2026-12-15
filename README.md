@@ -124,10 +124,19 @@ Juego de camiones en 2D con física (Godot 4, GDScript). Juego original: nombre,
 | T | Enderezar camión |
 | R | Reiniciar |
 | F1 | Mostrar / ocultar leyenda (también la pestaña de arriba a la derecha) |
+| F3 | Cuadro compacto / cuadro completo |
 | F2 | Música: siguiente tema |
 | Esc | Menú de opciones |
 
-**Para empezar:** el camión está aparcado con el motor apagado. Pulsa **K** (contacto; espera a que se apague el
+**Para empezar (conducción asistida, activada de serie):** mantén **D**. El motor arranca solo, la caja mete la D
+cuando hay aire en los calderines y el freno de estacionamiento se suelta al acelerar. Las luces se encienden al
+anochecer y los limpiaparabrisas cuando llueve. Se desactiva en **Esc → Opciones → Juego → Conducción asistida**.
+
+**Mando:** gatillo derecho acelera y el izquierdo frena; A freno de mano, B bascular, X enganchar, Y cargar,
+RB / LB marchas, cruceta arriba / abajo suspensión, cruceta izquierda retarder, cruceta derecha luces,
+Start menú, Back contacto, clic del stick derecho repostar y clic del izquierdo claxon.
+
+**Para empezar sin asistencia:** el camión está aparcado con el motor apagado. Pulsa **K** (contacto; espera a que se apague el
 testigo PRECAL.), **K** otra vez (arranca), espera a que los calderines pasen de 4,5 bar, suelta el freno de mano
 (**Espacio**), mete **D** con **Q** y acelera con **D**.
 
@@ -185,6 +194,35 @@ ronca más y sin gasóleo (retención) solo se oye la compresión. Además: silb
 (y el "flutter" al soltar), freno de escape, zumbido de la caja según la marcha, rodadura y viento según la velocidad,
 golpes de suspensión en los baches, compresor de aire, motor de arranque, cambio neumático y freno de aire.
 Para escuchar una demo grabada con la simulación: `godot --headless --fixed-fps 120 -- --audio-demo --plano --wav=demo.wav`.
+
+## Pantalla de conducción
+- **Cuadro compacto** (de serie): una tira con testigos, aire, gasóleo, vueltas, marcha, velocidad, temperatura y
+  tacógrafo. **F3** despliega el cuadro completo con todos los relojes; **Tab** (ordenador de a bordo) también lo despliega.
+- La leyenda de teclas empieza plegada (**F1** o la pestaña de arriba a la derecha).
+- La cámara se acerca al camión al maniobrar y se abre al coger velocidad; tiembla con los baches y los golpes en los bajos.
+- Las ruedas levantan polvo, arena, nieve o barro según el firme, agua con lluvia y humo al patinar.
+
+## Rutas, tráfico y obras
+- Cada encargo es de **ruta corta, media o larga** (en Valle Verde, unos 2, 4 y 7 km). Las largas pagan más y son
+  las que tienen gasolineras y áreas de descanso por el camino.
+- Por el carril contrario circulan otros camiones en los dos sentidos. No chocan contigo.
+- **Obras con semáforo:** una señal avisa 80 m antes. Con el semáforo en rojo hay que parar antes de la línea;
+  saltárselo es una multa. La guía de abajo avisa del color al acercarte.
+
+## Remolques y cargas
+Cada mercancía viaja en su remolque, y el tablón de encargos lo indica delante de cada trabajo:
+- **Volquete** (grava, arena, piensos): se descarga basculando la caja en la zona de DESCARGA.
+- **Plataforma** (palés de ladrillo, bobinas de acero, maquinaria): la carga va a la vista y sin paredes; ojo con baches y frenazos.
+- **Caja cerrada** (electrodomésticos, cristal, fruta, medicinas): la carga va protegida, no se cae por arriba.
+- **Cisterna** (leche, gasóleo): la mercancía va dentro del depósito.
+
+La plataforma, la caja cerrada y la cisterna **no basculan**: para descargar, detén el camión en la zona de DESCARGA
+y mantén pulsada la tecla de bascular; el muelle va retirando la carga pieza a pieza.
+
+## Resultado del encargo
+- Al volver a la base sale el balance del viaje con el desglose de lo cobrado y lo gastado, y una valoración de
+  **0 a 3 estrellas**: se pierde una por carga que no llega, otra por multas y otra por daños o retraso.
+- **Racha:** cada entrega de 3 estrellas seguida suma un 5 % al pago de la siguiente (hasta un 15 %).
 
 ## Interfaz
 - Cuadro de instrumentos de camión (`scripts/dashboard.gd`): manómetro doble de aire, cuentarrevoluciones con horas de motor,

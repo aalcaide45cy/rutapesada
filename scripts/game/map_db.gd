@@ -76,12 +76,28 @@ const H_MIN := -140.0
 const H_MAX := 760.0
 static var layout := {}
 
+## Distancia del encargo: fracción de la longitud de la zona. Las rutas cortas son las habituales;
+## las largas (con sus gasolineras y áreas de descanso) pagan más.
+const DIST := {"corta": [0.3, "Ruta corta"], "media": [0.55, "Ruta media"], "larga": [1.0, "Ruta larga"]}
+const MIN_LENGTH := 36000.0
+
+## El mapa con la longitud de un encargo concreto (los encargos antiguos, sin distancia, usan la ruta entera).
+static func for_job(job: Dictionary) -> Dictionary:
+	return scaled(get_map(job.get("map", "")), float(job.get("len_k", 1.0)))
+
+static func scaled(m: Dictionary, k: float) -> Dictionary:
+	if k >= 0.999:
+		return m
+	var d := m.duplicate()
+	d.length = snappedf(maxf(float(m.length) * k, MIN_LENGTH), 1000.0)
+	return d
+
 static func seed_for(m: Dictionary) -> int:
 	return hash(m.id) & 0x7fffffff
 
 ## Prepara la ruta del mapa con una semilla (la misma semilla da siempre la misma ruta).
 static func build_layout(m: Dictionary, seed_v: int) -> Dictionary:
-	var key := "%s:%d" % [m.id, seed_v]
+	var key := "%s:%d:%d" % [m.id, seed_v, int(m.length)]
 	if layout.get("key", "") == key:
 		return layout
 	var rng := RandomNumberGenerator.new()
@@ -244,8 +260,19 @@ static func build_layout(m: Dictionary, seed_v: int) -> Dictionary:
 						_add_bump(bump, bx + k, 80.0, a)
 					k += 90.0
 		bx += w + rng.randf_range(250.0, 1100.0) / rough
+	# 5) Obras con semáforo: un carril cortado cada 2-3 km, lejos de obstáculos, paradas, salida y llegada
+	var works: Array = []
+	var wx := KM_PX * rng.randf_range(1.1, 1.7)
+	while wx < end_a - 3500.0:
+		var okw := true
+		for o in flat_xs:
+			if absf(wx - float(o)) < 2400.0:
+				okw = false
+		if okw:
+			works.append({"x": snappedf(wx, STEP), "phase": rng.randf_range(0.0, 18.0)})
+		wx += KM_PX * rng.randf_range(2.0, 3.2)
 	layout = {"key": key, "id": m.id, "seed": seed_v, "h": h, "bump": bump,
-		"mounds": mounds, "bridges": bridges, "length": length, "stops": stops}
+		"mounds": mounds, "bridges": bridges, "length": length, "stops": stops, "works": works}
 	_road_rules(m, layout, rng)
 	return layout
 
@@ -468,6 +495,9 @@ static func limits(m: Dictionary) -> Array:
 
 static func radars(m: Dictionary) -> Array:
 	return _lay(m).get("radars", [])
+
+static func works(m: Dictionary) -> Array:
+	return _lay(m).get("works", [])
 
 static func climbs(m: Dictionary) -> Array:
 	return _lay(m).get("climbs", [])

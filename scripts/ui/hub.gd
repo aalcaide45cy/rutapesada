@@ -133,7 +133,8 @@ func _refresh_top() -> void:
 	var l := Game.level()
 	var a := Game.xp_for_level(l)
 	var b := Game.xp_for_level(l + 1)
-	_top_level.text = "Nivel %d  ·  %d / %d XP" % [l, int(Game.data.xp), b]
+	var streak := int(Game.data.get("streak", 0))
+	_top_level.text = "Nivel %d  ·  %d / %d XP   ·   %d estrellas%s" % [l, int(Game.data.xp), b, int(Game.data.get("stars", 0)), ("  ·  racha ×%d" % streak) if streak >= 2 else ""]
 	_xp_bar.value = 100.0 * (float(Game.data.xp) - a) / maxf(1.0, b - a)
 
 func _show_tab(t: String) -> void:
@@ -211,7 +212,7 @@ func _build_jobs() -> void:
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.custom_minimum_size = Vector2(320, 0)
 	maps.add_child(desc)
-	var facts: PackedStringArray = ["Recorrido de unos %.0f km (cada encargo genera una ruta distinta)" % MapDB.route_km(m)]
+	var facts: PackedStringArray = ["Rutas de %.0f a %.0f km (cada encargo genera la suya)" % [MapDB.route_km(MapDB.scaled(m, 0.3)), MapDB.route_km(m)]]
 	if not m.mounds.is_empty():
 		facts.append("con montículos")
 	if not m.bridges.is_empty():
@@ -307,7 +308,8 @@ func _job_card(job: Dictionary, spec: Dictionary, up: Dictionary) -> Control:
 	if float(job.time_limit) > 0.0:
 		tags.append("PLAZO %s" % UiKit.time_text(float(job.time_limit)))
 	txt.add_child(HudTheme.label("%s · %s t%s" % [job.cargo, str(job.weight_t), ("   [" + " · ".join(tags) + "]") if tags.size() > 0 else ""], 20, HudTheme.INK, HudTheme.FONT_SEMI))
-	txt.add_child(HudTheme.label("Requisitos: " + JobBoard.req_text(job), 15, HudTheme.INK_DIM))
+	var jm := MapDB.for_job(job)
+	txt.add_child(HudTheme.label("%s · %.1f km   ·   %s" % [JobBoard.TRAILERS[JobBoard.cargo_info(job.cargo).trailer] + " · " + MapDB.DIST.get(job.get("dist", "larga"), MapDB.DIST.larga)[1], MapDB.route_km(jm), JobBoard.req_text(job)], 15, HudTheme.INK_DIM))
 	if not fails.is_empty():
 		var f := HudTheme.label("Tu camión no cumple: " + ", ".join(fails), 15, HudTheme.BAD)
 		f.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -672,42 +674,6 @@ func _welcome() -> void:
 		"Empiezas con [b]%s[/b] y %s.\n\n1. Elige un encargo en el [b]tablón[/b] de Valle Verde.\n2. Carga bajo el pórtico (L), llévalo a la zona de descarga y bascula (mantén E).\n3. Con lo que ganes, compra camiones en el [b]Concesionario[/b] y mejóralos en el [b]Taller[/b].\n\nAlgunos encargos piden suspensión alta, tracción total o más carga: no todos los camiones sirven para todo." % [Game.active_spec().name, UiKit.money_text(Game.money())])
 
 func _show_result(r: Dictionary) -> void:
-	var job: Dictionary = r.get("job", {})
-	var lines: PackedStringArray = []
-	if r.get("abandoned", false):
-		lines.append("Encargo de [b]%s[/b] abandonado." % job.get("cargo", ""))
-	else:
-		lines.append("[b]%s[/b] · %d de %d cajas entregadas en %s" % [job.get("cargo", ""), int(r.get("delivered", 0)), int(r.get("total", 0)), UiKit.time_text(float(r.get("seconds", 0)))])
-	lines.append("Pago: %s" % UiKit.money_text(int(r.get("pay", 0))))
-	if int(r.get("penalty", 0)) > 0:
-		lines.append("Penalizaciones: −%s" % UiKit.money_text(int(r.penalty)))
-	for n in r.get("notes", []):
-		lines.append("· " + n)
-	lines.append("[b]Total del encargo: %s[/b]   ·   +%d XP" % [UiKit.money_text(int(r.get("net", 0))), int(r.get("xp", 0))])
-	# Gastos pagados en ruta (ya descontados al momento)
-	var trip: Dictionary = r.get("trip", {})
-	if not trip.is_empty():
-		var spent := int(trip.get("fines_total", 0)) + int(trip.get("fuel_cost", 0)) + int(trip.get("assist_cost", 0))
-		if float(trip.get("fuel_l", 0.0)) + float(trip.get("adblue_l", 0.0)) > 0.5:
-			lines.append("Repostado en ruta: %d L de gasóleo y %d L de AdBlue (−%s)" % [int(trip.fuel_l), int(trip.adblue_l), UiKit.money_text(int(trip.fuel_cost))])
-		if int(trip.get("assist_calls", 0)) > 0:
-			lines.append("Asistencia en carretera: %d aviso(s) (−%s)" % [int(trip.assist_calls), UiKit.money_text(int(trip.assist_cost))])
-		if float(trip.get("trip_km", 0.0)) > 0.1:
-			lines.append("Ordenador de a bordo: %.1f km · media %d km/h · consumo medio %.1f L/100 · %d L del depósito" % [float(trip.trip_km), int(trip.get("avg_kmh", 0.0)), float(trip.get("l100", 0.0)), int(trip.get("tank_l", 0.0))])
-		var fl: Array = trip.get("fines", [])
-		if fl.is_empty():
-			lines.append("Sin multas. ¡Conducción ejemplar!")
-		else:
-			lines.append("Multas: −%s" % UiKit.money_text(int(trip.fines_total)))
-			for f in fl:
-				lines.append("   · %s: −%s" % [f.reason, UiKit.money_text(int(f.amount))])
-		if spent > 0:
-			lines.append("[b]Balance del viaje: %s[/b]" % UiKit.money_text(int(r.get("net", 0)) - spent))
-	if float(r.get("damage", 0.0)) > 0.5:
-		lines.append("Daños del viaje: %d %%" % int(r.damage))
-	var stt: Dictionary = r.get("state", {})
-	if not stt.is_empty():
-		lines.append("El camión queda con el depósito al %d %% y el AdBlue al %d %% (así empezará el próximo encargo)" % [int(round(float(stt.fuel) * 100.0)), int(round(float(stt.adblue) * 100.0))])
-	if r.get("leveled", false):
-		lines.append("\n[b]¡Subes a nivel %d![/b] Puede que haya camiones y zonas nuevas." % Game.level())
-	_popup("RESULTADO DEL ENCARGO", "\n".join(lines))
+	var rs := ResultScreen.new()
+	rs.r = r
+	add_child(rs)

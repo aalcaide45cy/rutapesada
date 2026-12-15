@@ -6,19 +6,31 @@ extends RefCounted
 
 const PER_MAP := 5
 
-## [nombre, t por caja (mín, máx), frágil, con plazo, multiplicador de paga]
+## [nombre, t por bulto (mín, máx), frágil, con plazo, multiplicador de paga, remolque, dibujo del bulto]
+## Remolques: "volquete" (bascula), "plataforma" y "caja" (se descargan en el muelle) y "cisterna" (se bombea).
 const CARGO := [
-	["Grava", Vector2(2.0, 3.6), false, false, 1.0],
-	["Arena de obra", Vector2(1.6, 2.8), false, false, 0.95],
-	["Palés de ladrillo", Vector2(1.4, 2.4), false, false, 1.0],
-	["Bobinas de acero", Vector2(3.0, 5.0), false, false, 1.25],
-	["Maquinaria", Vector2(3.5, 5.0), false, false, 1.35],
-	["Electrodomésticos", Vector2(0.8, 1.4), true, false, 1.4],
-	["Cristal y vidrio", Vector2(0.9, 1.6), true, false, 1.6],
-	["Fruta fresca", Vector2(1.0, 1.8), false, true, 1.3],
-	["Medicinas", Vector2(0.6, 1.0), true, true, 1.8],
-	["Piensos", Vector2(1.2, 2.2), false, false, 0.9],
+	["Grava", Vector2(2.0, 3.6), false, false, 1.0, "volquete", 0],
+	["Arena de obra", Vector2(1.6, 2.8), false, false, 0.95, "volquete", 1],
+	["Palés de ladrillo", Vector2(1.4, 2.4), false, false, 1.0, "plataforma", 2],
+	["Bobinas de acero", Vector2(3.0, 5.0), false, false, 1.25, "plataforma", 3],
+	["Maquinaria", Vector2(3.5, 5.0), false, false, 1.35, "plataforma", 4],
+	["Electrodomésticos", Vector2(0.8, 1.4), true, false, 1.4, "caja", 5],
+	["Cristal y vidrio", Vector2(0.9, 1.6), true, false, 1.6, "caja", 6],
+	["Fruta fresca", Vector2(1.0, 1.8), false, true, 1.3, "caja", 7],
+	["Medicinas", Vector2(0.6, 1.0), true, true, 1.8, "caja", 8],
+	["Piensos", Vector2(1.2, 2.2), false, false, 0.9, "volquete", 9],
+	["Leche", Vector2(2.2, 3.4), false, true, 1.25, "cisterna", -1],
+	["Gasóleo", Vector2(2.4, 3.8), true, false, 1.5, "cisterna", -1],
 ]
+const TRAILERS := {"volquete": "Volquete", "plataforma": "Plataforma", "caja": "Caja cerrada", "cisterna": "Cisterna"}
+
+## Remolque y dibujo de una carga por su nombre (vale también para encargos guardados de antes).
+static func cargo_info(cargo_name: String) -> Dictionary:
+	for c in CARGO:
+		if c[0] == cargo_name:
+			return {"trailer": c[5], "art": c[6]}
+	return {"trailer": "volquete", "art": -1}
+
 const CRATES := 6
 
 static func refresh_all(data: Dictionary) -> void:
@@ -29,7 +41,7 @@ static func refresh_all(data: Dictionary) -> void:
 			list.append(make_job(m, int(data.get("jobs_done", 0)) + list.size()))
 		for j in list:   # partidas de antes: los plazos se calculaban a 35 km/h en todas las zonas
 			if float(j.get("time_limit", 0)) > 0.0:
-				j.time_limit = maxf(float(j.time_limit), deadline(m))
+				j.time_limit = maxf(float(j.time_limit), deadline(MapDB.for_job(j)))
 		board[m.id] = list
 	data.board = board
 
@@ -48,6 +60,11 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	var c: Array = CARGO[rng.randi() % CARGO.size()]
+	# Distancia: sobre todo rutas cortas y medias; de vez en cuando una larga, mejor pagada
+	var dr := rng.randf()
+	var dist := "corta" if dr < 0.45 else ("media" if dr < 0.8 else "larga")
+	var full := m
+	m = MapDB.scaled(full, float(MapDB.DIST[dist][0]))
 	var per_t := snappedf(rng.randf_range(c[1].x, c[1].y), 0.1)
 	# En los mapas difíciles las cargas tienden a ser más pesadas
 	per_t = snappedf(per_t * lerpf(0.75, 1.25, clampf((float(m.pay) - 1.0) / 2.4, 0.0, 1.0)), 0.1)
@@ -73,6 +90,9 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 		"uid": "%s-%d-%d" % [m.id, seed_n, rng.randi() % 100000],
 		"seed": rng.randi() & 0x7fffffff,              # ruta procedimental propia de este encargo
 		"map": m.id,
+		"dist": dist,
+		"len_k": float(MapDB.DIST[dist][0]),
+		"km": snappedf(MapDB.route_km(m), 0.1),
 		"cargo": c[0],
 		"crate_t": per_t,
 		"crates": CRATES,
