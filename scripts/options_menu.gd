@@ -123,6 +123,7 @@ func _controls_tab() -> Control:
 
 func _game_tab() -> Control:
 	var g := _page("Juego")
+	_row(g, "Conducción asistida (arranque, luces y limpiaparabrisas automáticos)", _check(Settings.assist, func(on): Settings.assist = on))
 	_row(g, "Caja de cambios al empezar", _options(["Automática", "Manual"], 0 if Settings.default_auto else 1,
 		func(i): Settings.default_auto = i == 0))
 	_row(g, "Dificultad", _options(["Relajada (menos daños y consumo)", "Normal", "Realista (más daños y consumo)"], Settings.difficulty,

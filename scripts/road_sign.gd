@@ -8,6 +8,7 @@ var kind := "limit"            # limit · radar_warn · radar · services · res
 var value := 0                 # km/h del límite
 var text := ""                 # texto del cartel de servicios
 var icon := ""                 # "fuel" o "rest"
+var light := 0                 # semáforo de obras: 0 verde, 1 ámbar, 2 rojo
 
 const RED := Color(0.82, 0.08, 0.06)
 const BLUE := Color(0.08, 0.3, 0.72)
@@ -37,6 +38,7 @@ func _pole(h: float) -> void:
 	draw_rect(Rect2(Vector2(-2.5, -h), Vector2(1.6, h + 4)), POLE.lightened(0.3))
 
 func _draw() -> void:
+	_draw_works()
 	match kind:
 		"limit":
 			_pole(118)
@@ -86,6 +88,68 @@ func _draw() -> void:
 			draw_rect(Rect2(Vector2(-74, -16), Vector2(118, 5)), g.lightened(0.1))
 			draw_rect(Rect2(Vector2(54, -26), Vector2(16, 26)), Color(0.2, 0.45, 0.25))
 			draw_rect(Rect2(Vector2(52, -29), Vector2(20, 4)), Color(0.15, 0.3, 0.18))
+
+## Cambia la luz del semáforo de obras.
+func set_light(v: int) -> void:
+	if v != light:
+		light = v
+		queue_redraw()
+
+func _draw_works() -> void:
+	match kind:
+		"works_warn":
+			# Triángulo de obras sobre fondo amarillo, con la distancia debajo
+			_pole(110)
+			var c := Vector2(0, -150)
+			var tri := PackedVector2Array([c + Vector2(0, -34), c + Vector2(36, 28), c + Vector2(-36, 28)])
+			draw_colored_polygon(tri, RED)
+			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -22), c + Vector2(25, 21), c + Vector2(-25, 21)]), Color(1.0, 0.82, 0.1))
+			# Obrero con pala (pictograma)
+			draw_circle(c + Vector2(-3, -6), 3.6, Color(0.06, 0.06, 0.06))
+			draw_line(c + Vector2(-3, -2), c + Vector2(-6, 10), Color(0.06, 0.06, 0.06), 3.5)
+			draw_line(c + Vector2(-4, 2), c + Vector2(8, 8), Color(0.06, 0.06, 0.06), 2.5)
+			draw_line(c + Vector2(-6, 10), c + Vector2(-11, 18), Color(0.06, 0.06, 0.06), 3.0)
+			draw_line(c + Vector2(-6, 10), c + Vector2(0, 18), Color(0.06, 0.06, 0.06), 3.0)
+			draw_colored_polygon(PackedVector2Array([c + Vector2(6, 12), c + Vector2(17, 18), c + Vector2(4, 18)]), Color(0.06, 0.06, 0.06))
+			var r := Rect2(Vector2(-40, -118), Vector2(80, 20))
+			draw_rect(r.grow(1.5), Color(0.15, 0.15, 0.15))
+			draw_rect(r, Color.WHITE)
+			_ctext(r.get_center(), text, 12, Color(0.06, 0.06, 0.06))
+		"works_light":
+			# Semáforo portátil de obra: trípode amarillo y tres luces; línea de detención en el suelo
+			draw_rect(Rect2(Vector2(-26, -6), Vector2(52, 6)), Color(0.9, 0.72, 0.05))
+			draw_rect(Rect2(Vector2(-3, -120), Vector2(6, 116)), Color(0.9, 0.72, 0.05))
+			var b := Rect2(Vector2(-17, -214), Vector2(34, 96))
+			draw_rect(b.grow(2.0), Color(0.9, 0.72, 0.05))
+			draw_rect(b, Color(0.07, 0.07, 0.08))
+			var cols := [Color(0.1, 0.95, 0.3), Color(1.0, 0.7, 0.05), Color(1.0, 0.12, 0.08)]
+			for i in 3:
+				var cc := b.position + Vector2(17, 18 + (2 - i) * 30)
+				var on := light == i
+				if on:
+					draw_circle(cc, 20.0, Color(cols[i], 0.22))
+				draw_circle(cc, 11.5, cols[i] if on else Color(cols[i].darkened(0.82), 1.0))
+			draw_rect(Rect2(Vector2(-4, 2), Vector2(8, 5)), Color(1, 1, 1, 0.9))
+		"works_site":
+			# Tramo en obras en el carril del fondo: vallas rojiblancas, conos y un montón de grava
+			var n := int(value)
+			for i in n:
+				var x := i * 150.0
+				draw_rect(Rect2(Vector2(x + 8, -44), Vector2(4, 44)), Color(0.5, 0.5, 0.52))
+				draw_rect(Rect2(Vector2(x + 96, -44), Vector2(4, 44)), Color(0.5, 0.5, 0.52))
+				for j in 6:
+					draw_rect(Rect2(Vector2(x + j * 18.0, -46), Vector2(18, 15)), RED if j % 2 == 0 else Color.WHITE)
+				var cx := x + 128.0
+				draw_colored_polygon(PackedVector2Array([Vector2(cx - 9, 0), Vector2(cx + 9, 0), Vector2(cx + 2.5, -30), Vector2(cx - 2.5, -30)]), Color(1.0, 0.42, 0.05))
+				draw_rect(Rect2(Vector2(cx - 5.5, -17), Vector2(11, 5)), Color.WHITE)
+				draw_rect(Rect2(Vector2(cx - 12, -3), Vector2(24, 4)), Color(0.15, 0.15, 0.16))
+			var gx := n * 75.0
+			var pile := PackedVector2Array()
+			for k in 13:
+				var t := k / 12.0
+				pile.append(Vector2(gx - 70.0 + 140.0 * t, -46.0 - sin(t * PI) * 44.0))
+			pile.append(Vector2(gx + 70, -46))
+			draw_colored_polygon(pile, Color(0.45, 0.43, 0.4))
 
 func _camera(c: Vector2, k: float, col: Color) -> void:
 	draw_rect(Rect2(c + Vector2(-13, -8) * k, Vector2(22, 15) * k), col)

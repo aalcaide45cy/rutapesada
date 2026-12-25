@@ -68,3 +68,13 @@ static func roll(surface: String, type: String) -> float:
 ## Agarre relativo (0..1+) para enseñarlo en barras: 1.0 = carretera en asfalto seco.
 static func rating(surface: String, type: String) -> float:
 	return friction(surface, type, 0, false, 0.0) / 1.4
+
+## Desgaste: % del juego de neumáticos que se gasta por km según el firme (duran unos 120 km de asfalto).
+const WEAR_KM := {"asfalto": 0.8, "tierra": 1.0, "arena": 1.1, "nieve": 0.7, "barro": 1.3}
+
+static func wear_rate(surface: String) -> float:
+	return float(WEAR_KM.get(surface, 1.0))
+
+## Agarre que queda con el neumático gastado: igual hasta el 50 %, y de ahí baja hasta −20 % al 100 %.
+static func wear_grip(wear: float) -> float:
+	return 1.0 - 0.2 * clampf((wear - 50.0) / 50.0, 0.0, 1.0)

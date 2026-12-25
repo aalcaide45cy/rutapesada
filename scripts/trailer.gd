@@ -23,6 +23,11 @@ var spring_anchors: Array[Vector2] = []
 var leg_vis: Polygon2D
 var leg_vis_up: Polygon2D
 var tailgate_vis: Polygon2D
+var kind := "volquete"               # volquete · plataforma · caja · cisterna (lo pone main.gd antes de build)
+
+## Solo el volquete bascula; los demás se descargan parados en el muelle.
+func tips() -> bool:
+	return kind == "volquete"
 
 func build(pos: Vector2) -> void:
 	frame = RigidBody2D.new()
@@ -103,6 +108,11 @@ func build(pos: Vector2) -> void:
 	cs.shape = r
 	cs.position = Vector2(BED_LEN * 0.5, -52)
 	bed_area.add_child(cs)
+
+	# Remolques cerrados (caja, cisterna): techo y compuerta fija, la carga no puede salirse
+	if kind in ["caja", "cisterna"]:
+		Util.add_box(bed, Vector2(BED_LEN, 8), Vector2(BED_LEN * 0.5, -86), bed_col, false)
+		Util.add_box(bed, Vector2(8, 84), Vector2(4, -46), bed_col, false)
 
 	# Bisagra trasera. (Los límites/motor de PinJoint2D no funcionan bien entre
 	# dos cuerpos dinámicos en Godot 4.3, así que el "pistón" es un control PD.)

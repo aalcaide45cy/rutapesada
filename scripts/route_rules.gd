@@ -32,6 +32,9 @@ var main: Node
 var map: Dictionary
 var stops: Array = []                   # {x, kind: fuel|rest, price, base}
 var radars: Array = []
+var works: Array = []                   # obras con semáforo: {x, phase, sign}
+const LIGHT_PERIOD := 18.0              # 9 s verde, 2 s ámbar, 7 s rojo
+const WORKS_LEN := 620.0
 var pay_k := 1.0
 var drive_rate := 270.0 / 600.0         # minutos de tacógrafo por segundo conduciendo (según la zona)
 var limit := 80                         # límite del tramo actual
@@ -63,10 +66,15 @@ func setup(m: Node, hud_root: Control) -> void:
 	map = main.map
 	pay_k = float(map.get("pay", 1.0))
 	drive_rate = TruckSystems.DRIVE_LIMIT_MIN / float(map.get("tacho_s", 600.0))
+	# Rutas cortas y medias: el tacógrafo corre en proporción a la distancia (si no, en las zonas lentas
+	# se agotaría antes de llegar a la primera área de servicio, o en rutas que no tienen ninguna)
+	var full_len := float(MapDB.get_map(map.get("id", "")).get("length", map.get("length", 1.0)))
+	drive_rate *= clampf(float(map.get("length", full_len)) / maxf(1.0, full_len), 0.25, 1.0)
 	stops = [{"x": (main.FUEL_ZONE.x + main.FUEL_ZONE.y) * 0.5, "kind": "fuel", "price": MapDB.FUEL_PRICE, "base": true}]
 	if not main.flat_test:
 		stops += MapDB.stops(map)
 		radars = MapDB.radars(map)
+		works = MapDB.works(map).duplicate(true)
 	if "--radar-test" in OS.get_cmdline_user_args():     # pruebas: un radar de 10 km/h al salir
 		radars = [{"x": 2600.0, "kmh": 10, "hidden": false}]
 	_load_tacho()
@@ -116,6 +124,12 @@ func build_world(parent: Node2D) -> void:
 		if not r.hidden:
 			var wx := rx - 1200.0
 			RoadSign.make(parent, "radar_warn", Vector2(wx, h.call(wx) + 6))
+	for w in works:
+		var wx: float = w.x
+		RoadSign.make(parent, "works_warn", Vector2(wx - 1600.0, h.call(wx - 1600.0) + 6), 0, "OBRAS 80 m")
+		w["sign"] = RoadSign.make(parent, "works_light", Vector2(wx, h.call(wx) + 4))
+		var site := RoadSign.make(parent, "works_site", Vector2(wx + 90.0, h.call(wx + 90.0) - 13.0), int(WORKS_LEN / 150.0))
+		site.rotation = atan2(h.call(wx + 90.0 + WORKS_LEN) - h.call(wx + 90.0), WORKS_LEN)
 	for st in stops:
 		var sx0: float = st.x
 		var half := FUEL_HALF if st.kind == "fuel" else REST_HALF
@@ -196,6 +210,15 @@ func update(delta: float) -> void:
 			var rx: float = r.x
 			if _prev_x < rx and x >= rx and kmh > float(r.kmh) + RADAR_TOL:
 				_radar_fine(kmh, int(r.kmh), r.hidden)
+	# Obras: saltarse el semáforo en rojo se multa (cuenta el morro del camión)
+	for w in works:
+		var st_l := light_state(w)
+		if is_instance_valid(w.get("sign")):
+			w.sign.set_light(st_l)
+		var line: float = float(w.x) - 130.0
+		if _prev_x < line and x >= line and st_l == 2 and not main.job_closed:
+			_fine(_round_fine(200.0 * pay_k), "Semáforo de obras en rojo")
+			_flash.color = Color(1, 0.2, 0.1, 0.5)
 	_prev_x = x
 	# Tacógrafo
 	var running := truck.engine_running
@@ -425,6 +448,27 @@ static func _pct(v: float, vmax: float) -> int:
 	if v >= vmax - 0.01:
 		return 100
 	return mini(99, int(floor(v / vmax * 100.0)))
+
+# ---------------------------------------------------------------- obras
+## 0 verde, 1 ámbar, 2 rojo.
+func light_state(w: Dictionary) -> int:
+	var t := fmod(float(main.sim_time) + float(w.phase), LIGHT_PERIOD)
+	return 0 if t < 9.0 else (1 if t < 11.0 else 2)
+
+## Obra siguiente por delante del camión ({} si no hay ninguna cerca): {d = px hasta la línea, state}.
+func next_works(x: float) -> Dictionary:
+	for w in works:
+		var d: float = float(w.x) - 130.0 - x
+		if d > 0.0 and d < 2600.0:
+			return {"d": d, "state": light_state(w)}
+	return {}
+
+## Piloto automático: velocidad máxima para parar en la línea si el semáforo no está en verde.
+func works_speed(x: float) -> float:
+	var nw := next_works(x)
+	if nw.is_empty() or int(nw.state) == 0 or float(nw.d) > 900.0:
+		return 1.0e6
+	return 0.0 if float(nw.d) < 70.0 else maxf(25.0, float(nw.d) * 0.3)
 
 # ---------------------------------------------------------------- multas
 func _round_fine(v: float) -> int:

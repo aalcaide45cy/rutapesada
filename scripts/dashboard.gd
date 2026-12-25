@@ -8,6 +8,12 @@ extends Control
 
 const W := 900.0
 const H := 222.0
+const H_COMPACT := 104.0             # cuadro compacto: testigos + una fila con lo esencial
+var compact := false
+
+## Alto que ocupa ahora mismo (completo o compacto).
+func cur_h() -> float:
+	return H_COMPACT if compact else H
 const FACE := Color(0.035, 0.037, 0.042)
 const TICK := Color(0.94, 0.94, 0.9)
 const NEEDLE := Color(1.0, 0.36, 0.08)
@@ -203,10 +209,15 @@ func _draw() -> void:
 	var powered := sys.contact or truck.engine_running
 	var test := _selftest > 0.0
 	var ox := floorf((size.x - W) * 0.5)
-	_wings(ox, powered)
+	if not compact:
+		_wings(ox, powered)
 	draw_set_transform(Vector2(ox, 0))
 	_strip()
 	_telltales(powered, test)
+	if compact:
+		_compact_row(powered)
+		draw_set_transform(Vector2.ZERO)
+		return
 	_air_gauge(Vector2(96, 134), 54.0)
 	_tacho(Vector2(268, 130), 82.0)
 	_display(Rect2(Vector2(362, 46), Vector2(176, 166)), powered)
@@ -222,6 +233,86 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO)
 	if not powered:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.12))
+
+## Barra horizontal con rótulo y valor (cuadro compacto).
+func _hbar(r: Rect2, frac: float, col: Color, label: String, value: String, on: bool) -> void:
+	_text_l(r.position + Vector2(0, -4), label, 10, HudTheme.INK_DIM if on else OFF, HudTheme.FONT_SEMI)
+	_text_r(r.position + Vector2(r.size.x, -4), value if on else "", 11, HudTheme.INK, HudTheme.FONT_SEMI)
+	draw_rect(r, Color(1, 1, 1, 0.09))
+	if on:
+		draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(frac, 0.0, 1.0), r.size.y)), col)
+
+## Fila del cuadro compacto: aire y gasóleo, vueltas, marcha, velocidad, temperatura y tacógrafo.
+func _compact_row(powered: bool) -> void:
+	var ink := HudTheme.INK
+	var dim := HudTheme.INK_DIM
+	# Izquierda: aire y gasóleo
+	var airv := minf(_n["air0"], _n["air1"])
+	_hbar(Rect2(Vector2(30, 60), Vector2(132, 6)), airv / 12.0, RED if airv < Truck.AIR_WARN else GRN, "AIRE", "%.1f bar" % airv, powered)
+	_hbar(Rect2(Vector2(30, 88), Vector2(132, 6)), _n["fuel"], AMB if _n["fuel"] < 0.12 else TICK, "GASÓLEO", "%d %%" % int(round(_n["fuel"] * 100.0)), powered)
+	# Vueltas: barra con la zona verde (par máximo) y la roja (regulador)
+	var rb := Rect2(Vector2(188, 62), Vector2(196, 12))
+	draw_rect(rb, Color(1, 1, 1, 0.09))
+	var gx0 := rb.position.x + rb.size.x * Truck.PEAK_RPM / 2500.0
+	var gx1 := rb.position.x + rb.size.x * Truck.PEAK_END_RPM / 2500.0
+	var rx0 := rb.position.x + rb.size.x * (Truck.RED_RPM + 100.0) / 2500.0
+	draw_rect(Rect2(Vector2(gx0, rb.end.y + 2), Vector2(gx1 - gx0, 3)), Color(GRN, 0.9))
+	draw_rect(Rect2(Vector2(rx0, rb.end.y + 2), Vector2(rb.end.x - rx0, 3)), Color(RED, 0.95))
+	var rf := clampf(_n["rpm"] / 2500.0, 0.0, 1.0)
+	var rcol := RED if _n["rpm"] > Truck.RED_RPM + 100.0 else (GRN if _n["rpm"] >= Truck.PEAK_RPM and _n["rpm"] <= Truck.PEAK_END_RPM else NEEDLE)
+	draw_rect(Rect2(rb.position, Vector2(rb.size.x * rf, rb.size.y)), rcol)
+	for k in 6:
+		var tx := rb.position.x + rb.size.x * k / 5.0
+		draw_line(Vector2(tx, rb.position.y - 3), Vector2(tx, rb.position.y), Color(TICK, 0.5), 1.0)
+	_text_l(Vector2(rb.position.x, 56), "r/min", 10, dim, HudTheme.FONT_SEMI)
+	_text_r(Vector2(rb.end.x, 56), "%d" % (int(round(_n["rpm"] / 10.0)) * 10), 13, ink if powered else OFF, HudTheme.FONT_SEMI)
+	# Turbo debajo, fino
+	_hbar(Rect2(Vector2(188, 92), Vector2(196, 4)), _n["boost"] / 3.0, HudTheme.INFO, "", "", powered)
+	# Marcha
+	var gb := Rect2(Vector2(402, 44), Vector2(66, 52))
+	var gsb := StyleBoxFlat.new()
+	gsb.bg_color = Color(0.07, 0.075, 0.085).lerp(Color(0.25, 0.2, 0.1), _gear_flash / 0.35 * 0.6)
+	gsb.set_corner_radius_all(6)
+	gsb.border_color = Color(1, 1, 1, 0.14)
+	gsb.set_border_width_all(1)
+	draw_style_box(gsb, gb)
+	if powered:
+		var gtxt: String = truck.gear_names[truck.gear]
+		var gcol := ink if truck.shift_timer <= 0.0 else Color(ink, 0.45)
+		if truck.gear == 0:
+			gcol = Color(1, 0.85, 0.3)
+		draw_rect(Rect2(gb.position + Vector2(4, 4), Vector2(14, 14)), HudTheme.ACCENT if truck.auto_gearbox else HudTheme.INFO)
+		_text(gb.position + Vector2(11, 11.4), "A" if truck.auto_gearbox else "M", 11, Color(0.05, 0.05, 0.05), HudTheme.FONT_BOLD)
+		_text(gb.position + Vector2(gb.size.x * 0.58, 29), gtxt, 36 if gtxt.length() == 1 else 30, gcol, HudTheme.FONT_BOLD)
+		if truck.low_range:
+			_text(gb.position + Vector2(11, 40), "L", 11, AMB, HudTheme.FONT_BOLD)
+	# Velocidad, con el límite del tramo al lado
+	var kmh := absf(truck.speed()) / TruckSystems.PX_PER_KMH
+	var over := speed_limit > 0 and kmh > float(speed_limit) + 3.0
+	_text_r(Vector2(566, 88), "%d" % int(round(kmh)) if powered else "", 46, RED if over else ink, HudTheme.FONT_BOLD)
+	_text_l(Vector2(570, 88), "km/h", 11, dim)
+	var cr := ""
+	var cr_col := dim
+	if sys.cruise_on:
+		cr = "CRUCERO %d" % int(sys.cruise_kmh)
+		cr_col = GRN
+	elif truck.susp_speed_limit() > 0.0:
+		cr = "SUSP máx %d" % int(truck.susp_speed_limit())
+		cr_col = AMB
+	elif sys.limiter_on:
+		cr = ("LIM AUTO %d" if sys.limiter_auto else "LIM %d") % int(sys.limiter_kmh)
+	if powered:
+		_text_l(Vector2(570, 60), cr, 10, cr_col, HudTheme.FONT_SEMI)
+		if truck.retarder > 0:
+			_text_l(Vector2(570, 73), ["", "F. ESCAPE", "RETARDER 2", "RETARDER 3"][truck.retarder], 10, HudTheme.INFO, HudTheme.FONT_SEMI)
+	# Derecha: temperatura (o frenos calientes) y tacógrafo
+	if truck.brake_temp > 300.0 and powered:
+		_hbar(Rect2(Vector2(668, 60), Vector2(202, 6)), truck.brake_temp / 600.0, RED if truck.brake_temp > 450.0 else AMB, "FRENOS", "%d °C" % int(truck.brake_temp), true)
+	else:
+		_hbar(Rect2(Vector2(668, 60), Vector2(202, 6)), (_n["temp"] - 40.0) / 80.0, RED if _n["temp"] > 105.0 else TICK, "MOTOR", "%d °C" % int(_n["temp"]), powered)
+	var near := sys.drive_min > TruckSystems.DRIVE_LIMIT_MIN - 15.0
+	_hbar(Rect2(Vector2(668, 88), Vector2(202, 6)), sys.drive_min / TruckSystems.DRIVE_LIMIT_MIN, HudTheme.BAD if near else HudTheme.ACCENT,
+		"TACÓGRAFO", "%d:%02d / 4:30" % [int(sys.drive_min) / 60, int(sys.drive_min) % 60], powered)
 
 ## Presión de las balonas (bar) a partir de la carga del eje trasero.
 func _susp_bar() -> float:
@@ -291,6 +382,10 @@ func _housing() -> void:
 	sb.shadow_color = Color(0, 0, 0, 0.5)
 	sb.shadow_size = 10
 	sb.anti_aliasing = true
+	if compact:      # compacto: solo el ancho del cuadro, centrado, para dejar ver el paisaje a los lados
+		var cx := floorf((size.x - W) * 0.5)
+		draw_style_box(sb, Rect2(Vector2(cx, 0), Vector2(W, size.y)))
+		return
 	draw_style_box(sb, Rect2(Vector2.ZERO, size))
 	# Brillo del borde superior (visera)
 	draw_line(Vector2(30, 2.5), Vector2(size.x - 30, 2.5), Color(1, 1, 1, 0.08), 1.5, true)

@@ -7,6 +7,9 @@ const SLOTS := 3
 const DIR := "user://partidas/"
 const START_MONEY := 22000
 const START_TRUCK := "bravia_c280"
+const RUN_COST_KM := 0.004       # seguro + mantenimiento: fracción del precio del camión por km
+const CARGO_PAY_K := 0.6         # parte del pago que se pierde con la carga destrozada (frágil)
+const CARGO_PAY_K_SOFT := 0.3    # ídem con carga normal
 
 signal changed
 
@@ -53,7 +56,7 @@ func latest_slot() -> int:
 func new_game(n: int, company: String) -> void:
 	slot = n
 	data = {
-		"version": 1,
+		"version": 2,
 		"company": company if company.strip_edges() != "" else "Transportes %d" % (n + 1),
 		"money": START_MONEY,
 		"xp": 0,
@@ -87,11 +90,30 @@ func load_slot(n: int) -> bool:
 		data.owned[START_TRUCK] = _new_truck_entry()
 	if not data.owned.has(data.get("active", "")):
 		data.active = data.owned.keys()[0]
+	_migrate()
 	current_job = {}
 	_play_started = Time.get_ticks_msec() / 1000.0
 	JobBoard.refresh_all(data)
 	changed.emit()
 	return true
+
+## Partidas de antes del reequilibrio (versión 1): se conserva el nivel alcanzado, con la experiencia
+## pasada a la curva nueva (misma fracción de avance hacia el nivel siguiente).
+func _migrate() -> void:
+	if int(data.get("version", 1)) >= 2:
+		return
+	var xp := int(data.get("xp", 0))
+	var l := 1
+	while l < 30 and xp >= _old_xp_for_level(l + 1):
+		l += 1
+	var span := float(_old_xp_for_level(l + 1) - _old_xp_for_level(l))
+	var f := clampf(float(xp - _old_xp_for_level(l)) / maxf(1.0, span), 0.0, 0.99)
+	data.xp = xp_for_level(l) + int(f * float(xp_for_level(l + 1) - xp_for_level(l)))
+	data.version = 2
+
+static func _old_xp_for_level(lv: int) -> int:
+	var l := lv - 1
+	return int(600 * l + 150 * l * l)
 
 func save() -> void:
 	if slot < 0 or data.is_empty():
@@ -132,7 +154,7 @@ func delete_slot(n: int) -> void:
 ## Experiencia total necesaria para llegar a un nivel (nivel 1 = 0).
 static func xp_for_level(level: int) -> int:
 	var l := level - 1
-	return int(600 * l + 150 * l * l)
+	return int(500 * l + 470 * l * l)
 
 func level() -> int:
 	var xp := int(data.get("xp", 0))
@@ -236,6 +258,35 @@ func tyre_state(id: String) -> Dictionary:
 		t.tyres = {"have": [d], "fit": d, "chains": false}
 	return t.tyres
 
+## Desgaste (0..100 %) del juego de neumáticos montado en un camión.
+func tyre_wear(id: String) -> float:
+	return float(tyre_state(id).get("wear", {}).get(tyre_state(id).fit, 0.0))
+
+func _add_tyre_wear(id: String, v: float) -> void:
+	var ts := tyre_state(id)
+	if not ts.has("wear") or not (ts.wear is Dictionary):
+		ts.wear = {}
+	ts.wear[ts.fit] = clampf(float(ts.wear.get(ts.fit, 0.0)) + v, 0.0, 100.0)
+
+## Cambiar el juego montado por uno nuevo: se paga en proporción a lo gastado que esté.
+func tyre_renew_cost(id: String) -> int:
+	return int(round(Tyres.price(TruckDB.get_spec(id), tyre_state(id).fit) * tyre_wear(id) / 100.0 / 10.0) * 10.0)
+
+func renew_tyres(id: String) -> String:
+	var c := tyre_renew_cost(id)
+	if c <= 0:
+		return "Los neumáticos están nuevos"
+	if money() < c:
+		return "No tienes dinero suficiente"
+	data.money = money() - c
+	tyre_state(id).wear[tyre_state(id).fit] = 0.0
+	save()
+	return ""
+
+## Seguro y mantenimiento de un viaje: van con el valor del camión y los kilómetros hechos.
+static func running_cost(spec: Dictionary, km: float) -> int:
+	return int(round(float(spec.price) * RUN_COST_KM * maxf(0.0, km) / 10.0) * 10.0)
+
 func active_tyres() -> Dictionary:
 	return tyre_state(data.get("active", START_TRUCK))
 
@@ -304,14 +355,59 @@ func finish_job(res: Dictionary) -> Dictionary:
 		elif limit > 0.0 and frac >= 0.99:
 			var bonus := int(job.reward * 0.15)
 			pay += bonus
+			out.bonus = bonus
 			notes.append("Entrega a tiempo (%s de %s): +15 %% (+%s)" % [UiKit.time_text(float(res.get("seconds", 0))), UiKit.time_text(limit), UiKit.money_text(bonus)])
-	var net := pay - penalty
+		# Estado de la carga al llegar (100 = intacta): la mercancía golpeada vale menos
+		var cond := clampf(float(res.get("cargo", 100.0)), 0.0, 100.0)
+		out.cargo = cond
+		if cond < 99.5 and pay > 0:
+			var ck := CARGO_PAY_K if job.get("fragile", false) else CARGO_PAY_K_SOFT
+			var cp := int(float(job.reward) * frac * (1.0 - cond / 100.0) * ck)
+			if cp > 0:
+				penalty += cp
+				notes.append("Carga dañada (llegó al %d %%%s): −%s" % [int(cond), ", frágil" if job.get("fragile", false) else "", UiKit.money_text(cp)])
+	# Valoración de 0 a 3 estrellas: carga entera, sin multas, y sin daños ni retraso
+	var stars := 0
+	var star_notes: PackedStringArray = []
+	if not res.get("abandoned", false):
+		var trip_r: Dictionary = res.get("trip", {})
+		var late_r := float(job.get("time_limit", 0)) > 0.0 and float(res.get("seconds", 0)) > float(job.get("time_limit", 0))
+		stars = 3
+		if frac < 0.999:
+			stars -= 1
+			star_notes.append("Una estrella menos: no llegó toda la carga")
+		elif float(res.get("cargo", 100.0)) < 90.0:
+			stars -= 1
+			star_notes.append("Una estrella menos: la carga llegó dañada")
+		if int(trip_r.get("fines_total", 0)) > 0:
+			stars -= 1
+			star_notes.append("Una estrella menos: multas en ruta")
+		if float(res.get("damage", 0.0)) >= 8.0 or late_r:
+			stars -= 1
+			star_notes.append("Una estrella menos: " + ("entrega fuera de plazo" if late_r else "camión dañado"))
+		# Racha de entregas perfectas: +5 % por cada una seguida, hasta +15 %
+		var streak := int(data.get("streak", 0)) + 1 if stars == 3 else 0
+		data.streak = streak
+		if streak >= 2:
+			var sbonus := int(job.reward * 0.05 * mini(streak - 1, 3))
+			pay += sbonus
+			out.streak_bonus = sbonus
+			out.streak = streak
+		data.stars = int(data.get("stars", 0)) + stars
+	else:
+		data.streak = 0
+	out.stars = stars
+	out.star_notes = star_notes
+	# Gastos fijos del viaje: seguro y mantenimiento (también si se abandona: el camión ha rodado)
+	var costs := running_cost(TruckDB.get_spec(data.get("active", START_TRUCK)), float(res.get("route_km", float(res.get("km", 0.0)) * 0.19)))
+	out.costs = costs
+	var net := pay - penalty - costs
 	data.money = money() + net
 	data.earned = int(data.get("earned", 0)) + maxi(0, net)
 	if not res.get("abandoned", false) and frac > 0.0:
 		data.jobs_done = int(data.get("jobs_done", 0)) + 1
 		data.tutorial_done = true
-	var xp := int(maxf(0.0, pay) / 8.0) if not res.get("abandoned", false) else 0
+	var xp := int(maxf(0.0, pay) / 5.0) if not res.get("abandoned", false) else 0
 	out.leveled = add_xp(xp)
 	out.xp = xp
 	out.pay = pay
@@ -322,6 +418,7 @@ func finish_job(res: Dictionary) -> Dictionary:
 	var t: Dictionary = data.owned.get(data.active, {})
 	if not t.is_empty():
 		t.km = float(t.get("km", 0.0)) + float(res.get("km", 0.0))
+		_add_tyre_wear(data.active, float(res.get("tyre_wear", 0.0)))
 		t.damage = clampf(float(t.get("damage", 0.0)) + float(res.get("damage", 0.0)), 0.0, 100.0)
 		var stt: Dictionary = res.get("state", {})
 		if not stt.is_empty():
