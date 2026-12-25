@@ -94,6 +94,11 @@ func _ready() -> void:
 		_row(right, "Repostado: %d L + %d L AdBlue" % [int(trip.fuel_l), int(trip.adblue_l)], "−" + UiKit.money_text(int(trip.fuel_cost)), HudTheme.WARN)
 	if int(trip.get("assist_calls", 0)) > 0:
 		_row(right, "Asistencia en carretera", "−" + UiKit.money_text(int(trip.assist_cost)), HudTheme.BAD)
+	if int(r.get("costs", 0)) > 0:
+		_row(right, "Seguro y mantenimiento", "−" + UiKit.money_text(int(r.costs)), HudTheme.WARN)
+	if r.has("cargo") and JobBoard.cargo_sens(str(r.get("job", {}).get("cargo", "")), str(JobBoard.cargo_info(str(r.get("job", {}).get("cargo", ""))).trailer), false) > 0.0:
+		var cc := float(r.cargo)
+		_row(right, "Estado de la carga", "%d %%" % int(cc), HudTheme.GOOD if cc >= 99.5 else (HudTheme.WARN if cc >= 90.0 else HudTheme.BAD))
 	var dmg := float(r.get("damage", 0.0))
 	_row(right, "Daños del viaje", "%d %%" % int(dmg), HudTheme.GOOD if dmg < 1.0 else (HudTheme.WARN if dmg < 8.0 else HudTheme.BAD))
 	if float(trip.get("trip_km", 0.0)) > 0.1:

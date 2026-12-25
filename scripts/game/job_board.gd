@@ -5,6 +5,10 @@ extends RefCounted
 ## baja, barro → tracción total) y de la carga (peso máximo del camión).
 
 const PER_MAP := 5
+## Tarifas: el pago crece con el peso, la distancia y la dificultad de la zona (suavizada con PAY_EXP
+## para que las zonas duras no paguen cuatro veces más) y REWARD_K lo ajusta todo a los precios de los camiones.
+const REWARD_K := 0.3
+const PAY_EXP := 0.7
 
 ## [nombre, t por bulto (mín, máx), frágil, con plazo, multiplicador de paga, remolque, dibujo del bulto]
 ## Remolques: "volquete" (bascula), "plataforma" y "caja" (se descargan en el muelle) y "cisterna" (se bombea).
@@ -31,6 +35,17 @@ static func cargo_info(cargo_name: String) -> Dictionary:
 			return {"trailer": c[5], "art": c[6]}
 	return {"trailer": "volquete", "art": -1}
 
+## Cuánto sufre una mercancía con los golpes (0 = a granel: grava, arena y pienso no se estropean).
+static func cargo_sens(cargo_name: String, trailer: String, fragile: bool) -> float:
+	if trailer == "volquete":
+		return 0.0
+	for c in CARGO:
+		if c[0] == cargo_name:
+			fragile = fragile or bool(c[2])
+	if trailer == "cisterna":
+		return 0.5 if fragile else 0.25      # el líquido golpea las paredes a menudo: cuenta menos cada golpe
+	return 1.0 if fragile else 0.35
+
 const CRATES := 6
 
 static func refresh_all(data: Dictionary) -> void:
@@ -39,6 +54,10 @@ static func refresh_all(data: Dictionary) -> void:
 		var list: Array = board.get(m.id, [])
 		while list.size() < PER_MAP:
 			list.append(make_job(m, int(data.get("jobs_done", 0)) + list.size()))
+		for j in list:   # encargos de antes del reequilibrio de pagos: se pasan a la tarifa nueva
+			if int(j.get("eco", 1)) < 2:
+				j.reward = int(snappedf(float(j.reward) * REWARD_K * pow(float(MapDB.get_map(j.map).pay), PAY_EXP - 1.0), 50.0))
+				j.eco = 2
 		for j in list:   # partidas de antes: los plazos se calculaban a 35 km/h en todas las zonas
 			if float(j.get("time_limit", 0)) > 0.0:
 				j.time_limit = maxf(float(j.time_limit), deadline(MapDB.for_job(j)))
@@ -78,7 +97,7 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 		"tyres": m.get("tyres_req", []).duplicate(),
 	}
 	# Las rutas son largas (8-11 km): la paga va con la distancia
-	var reward := (900.0 + weight * 110.0) * float(m.pay) * float(c[4]) * (1.0 + MapDB.route_km(m) * 0.45)
+	var reward := (900.0 + weight * 110.0) * pow(float(m.pay), PAY_EXP) * REWARD_K * float(c[4]) * (1.0 + MapDB.route_km(m) * 0.45)
 	reward *= rng.randf_range(0.9, 1.15)
 	var limit := 0.0
 	if c[3] or rng.randf() < 0.2:
@@ -100,6 +119,7 @@ static func make_job(m: Dictionary, seed_n: int) -> Dictionary:
 		"fragile": c[2],
 		"time_limit": limit,
 		"reward": int(snappedf(reward, 50.0)),
+		"eco": 2,
 		"req": req,
 	}
 

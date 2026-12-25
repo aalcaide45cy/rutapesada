@@ -219,6 +219,24 @@ Cada mercancía viaja en su remolque, y el tablón de encargos lo indica delante
 La plataforma, la caja cerrada y la cisterna **no basculan**: para descargar, detén el camión en la zona de DESCARGA
 y mantén pulsada la tecla de bascular; el muelle va retirando la carga pieza a pieza.
 
+## Estado de la carga
+La mercancía ya no solo se pierde si se cae: también **se estropea**. La tarjeta del encargo enseña su
+**Estado** (100 % al cargar). Baja con los baches a velocidad, los frenazos que lanzan los bultos contra la
+pared y los golpes. Al entregar, lo que falte hasta el 100 % se descuenta del pago: hasta un 60 % si la carga
+es frágil (cristal, electrodomésticos, medicinas, gasóleo) y hasta un 30 % en el resto. Por debajo del 90 %
+se pierde además una estrella. La grava, la arena y el pienso van a granel y no se estropean.
+
+En la **cisterna** el líquido se mueve: al frenar se va hacia delante y empuja al camión, y al arrancar se va
+hacia atrás. Frena antes y con suavidad.
+
+## Dinero, niveles y gastos
+- Se sube de nivel más despacio: llegar al nivel 20 son unos 90 encargos bien hechos. Las partidas guardadas
+  conservan su nivel.
+- Cada viaje paga **seguro y mantenimiento** según el valor del camión y los kilómetros (se ve en la base y
+  en el resultado). Un camión caro gana más, pero cuesta más moverlo.
+- Los **neumáticos se gastan** con los kilómetros (más en barro, arena y tierra). A partir del 50 % agarran
+  menos, hasta un 20 % menos cuando están acabados. Se cambian en el Taller.
+
 ## Resultado del encargo
 - Al volver a la base sale el balance del viaje con el desglose de lo cobrado y lo gastado, y una valoración de
   **0 a 3 estrellas**: se pierde una por carga que no llega, otra por multas y otra por daños o retraso.

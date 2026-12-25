@@ -281,7 +281,9 @@ func _active_truck_card() -> Control:
 	vb.add_child(HudTheme.label(spec.name, 18, HudTheme.INK, HudTheme.FONT_SEMI))
 	vb.add_child(HudTheme.label("%d CV · %s · %d t de carga · suspensión %d–%d" % [st.hp, spec.drive, st.max_load_t, int(st.susp_min), int(st.susp_max)], 13, HudTheme.INK_DIM))
 	var ts := Game.active_tyres()
-	vb.add_child(HudTheme.label("Neumáticos: %s%s" % [Tyres.TYPES[ts.fit].name, " · con cadenas" if ts.chains else ""], 13, HudTheme.INK_DIM))
+	var tw := Game.tyre_wear(spec.id)
+	vb.add_child(HudTheme.label("Neumáticos: %s%s · gastados al %d %%%s" % [Tyres.TYPES[ts.fit].name, " · con cadenas" if ts.chains else "", int(tw), "  (cámbialos en el Taller: agarran menos)" if tw >= 50.0 else ""], 13, HudTheme.WARN if tw >= 50.0 else HudTheme.INK_DIM))
+	vb.add_child(HudTheme.label("Seguro y mantenimiento: %s por km" % UiKit.money_text(Game.running_cost(spec, 1.0)), 13, HudTheme.INK_DIM))
 	var ow: Dictionary = Game.data.owned.get(spec.id, {})
 	var fp := int(round(float(ow.get("fuel", 1.0)) * 100.0))
 	var ap := int(round(float(ow.get("adblue", 1.0)) * 100.0))
@@ -590,6 +592,18 @@ func _tyre_section(vb: VBoxContainer, id: String, spec: Dictionary) -> void:
 	var head := "Agarre en cada firme (100 = carretera en asfalto seco)"
 	vb.add_child(HudTheme.label(head, 13, HudTheme.INK_FAINT))
 	var ts := Game.tyre_state(id)
+	var wear := Game.tyre_wear(id)
+	var wrow := HBoxContainer.new()
+	vb.add_child(wrow)
+	var wl := HudTheme.label("Juego montado (%s): gastado al %d %%%s" % [Tyres.TYPES[ts.fit].name, int(wear), " · agarra un %d %% menos" % int(round((1.0 - Tyres.wear_grip(wear)) * 100.0)) if wear > 50.0 else ""], 16, HudTheme.GOOD if wear < 50.0 else (HudTheme.WARN if wear < 80.0 else HudTheme.BAD), HudTheme.FONT_SEMI)
+	wl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrow.add_child(wl)
+	var wb := UiKit.button("Cambiar por nuevos (%s)" % UiKit.money_text(Game.tyre_renew_cost(id)), func():
+		var err := Game.renew_tyres(id)
+		toast("Neumáticos nuevos montados" if err == "" else err, err == "")
+		_show_tab("shop"), 16)
+	wb.disabled = Game.tyre_renew_cost(id) <= 0 or Game.money() < Game.tyre_renew_cost(id)
+	wrow.add_child(wb)
 	for type in Tyres.ORDER:
 		var info: Dictionary = Tyres.TYPES[type]
 		var row := HBoxContainer.new()

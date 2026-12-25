@@ -79,6 +79,12 @@ var _adj_hold := -1.0
 var trailer_kind := "volquete"            # remolque del encargo (según la carga)
 var cargo_art := -1                       # dibujo de los bultos (-1 = caja de madera)
 var _unload_t := 0.0                      # descarga en el muelle (remolques que no basculan)
+var cargo_cond := 100.0                   # estado de la carga (100 = intacta); baja con golpes, baches y frenazos
+var cargo_sens := 0.0                     # cuánto sufre esta mercancía (0 = a granel, no se estropea)
+var _cargo_warn := 100.0                  # último estado avisado por mensaje
+var _shock_max := 0.0                     # pruebas: mayor sacudida de la carga en el viaje
+var tyre_wear := 0.0                      # desgaste del juego montado al salir (0..100) + lo de este viaje
+var _wear_trip := 0.0
 var traffic: Traffic                      # camiones del carril contrario (decorado vivo)
 var _zoom_f := 1.0                        # zoom de la cámara filtrado (se abre con la velocidad)
 var _shake := 0.0                         # sacudida de la cámara por golpes
@@ -225,6 +231,8 @@ func _ready() -> void:
 		add_child(load("res://tests/flow_test.gd").new())
 	if "--audio-demo" in args:
 		add_child(load("res://tests/audio_demo.gd").new())
+	if "--eco-test" in args:
+		add_child(load("res://tests/eco_test.gd").new())
 	if "--assist-test" in args:
 		add_child(load("res://tests/assist_test.gd").new())
 	if "--restart-test" in args:
@@ -716,7 +724,7 @@ func job_snapshot() -> Dictionary:
 		"trip": {"km": sys.trip_km, "s": sys.trip_s, "move": sys.trip_move_s, "idle": sys.trip_idle_s,
 			"fuel": sys.trip_fuel_l, "tank": sys.trip_tank_l, "adblue": sys.trip_adblue_l, "vmax": sys.trip_vmax,
 			"cut": sys.trip_cut_s, "green": sys.trip_green_s, "over": sys.trip_over_s, "hard": sys.trip_hard_brakes},
-		"rules": rules.snapshot(),
+		"rules": rules.snapshot(), "cargo": cargo_cond, "wear": _wear_trip,
 	}
 
 ## Retoma un encargo guardado a medias: mismo punto, carga, depósitos, averías, multas y plazo.
@@ -754,6 +762,9 @@ func _apply_resume(r: Dictionary) -> void:
 	sys.trip_cut_s = float(t.get("cut", 0.0)); sys.trip_green_s = float(t.get("green", 0.0))
 	sys.trip_over_s = float(t.get("over", 0.0)); sys.trip_hard_brakes = int(t.get("hard", 0))
 	rules.restore(r.get("rules", {}))
+	cargo_cond = float(r.get("cargo", 100.0))
+	_cargo_warn = cargo_cond
+	_wear_trip = float(r.get("wear", 0.0))
 	_set_handbrake(true)
 	# Ya retomado: si ahora se reinicia (R), el encargo vuelve a empezar desde el pórtico
 	job.erase("resume")
@@ -768,8 +779,11 @@ func _spawn_crate(pos: Vector2, rot: float, mass := 0.6) -> void:
 	c.rotation = rot
 	c.collision_layer = Util.L_CRATE
 	c.collision_mask = Util.L_TERRAIN | Util.L_VEHICLE | Util.L_CRATE
-	c.physics_material_override = Util.material(0.5)
+	# El líquido de la cisterna no se agarra al suelo: al frenar se va hacia delante y empuja al camión
+	c.physics_material_override = Util.material(0.04 if trailer_kind == "cisterna" else 0.5)
 	c.set_meta("idle", 0.0)
+	c.set_meta("pv", Vector2.ZERO)
+	c.set_meta("age", 0.0)
 	Util.add_box(c, Vector2(32, 32), Vector2.ZERO, Color.WHITE, false)
 	VehicleArt.skin_crate(c, 32.0, cargo_art)
 	if trailer_kind == "cisterna":
@@ -785,6 +799,7 @@ func _update_crates(delta: float) -> void:
 		if c.global_position.y > 2000.0:
 			_remove_crate(c, false)
 			continue
+		_cargo_shock(c, delta)
 		if trailer.bed_area.overlaps_body(c):
 			c.set_meta("idle", 0.0)
 			continue
@@ -797,6 +812,25 @@ func _update_crates(delta: float) -> void:
 				_remove_crate(c, false)
 		else:
 			c.set_meta("idle", 0.0)
+
+## Sacudidas de la carga: un cambio brusco de velocidad de un bulto (bache, frenazo que lo lanza contra
+## la pared, caída) le quita estado según lo delicada que sea la mercancía. Solo cuenta mientras va a bordo.
+const SHOCK_FREE := 55.0          # px/s de golpe en un fotograma que la carga aguanta sin sufrir
+func _cargo_shock(c: RigidBody2D, delta: float) -> void:
+	var v := c.linear_velocity
+	var dv := (v - (c.get_meta("pv") as Vector2)).length()
+	c.set_meta("pv", v)
+	c.set_meta("age", float(c.get_meta("age")) + delta)
+	if float(c.get_meta("age")) < 1.5 or not trailer.bed_area.overlaps_body(c) or _unload_t > 0.0:
+		return                      # recién cargada (cae del pórtico) o ya descargando
+	_shock_max = maxf(_shock_max, dv)
+	if cargo_sens <= 0.0 or dv <= SHOCK_FREE:
+		return
+	cargo_cond = maxf(0.0, cargo_cond - (dv - SHOCK_FREE) * 0.02 * cargo_sens / CRATES_PER_LOAD * 6.0)
+	_shake = maxf(_shake, 0.25)
+	if cargo_cond <= _cargo_warn - 5.0:
+		_cargo_warn = cargo_cond
+		show_msg("La carga sufre: estado %d %%. Frena antes y pasa los baches despacio" % int(cargo_cond))
 
 func _remove_crate(c: RigidBody2D, ok: bool) -> void:
 	crates.erase(c)
@@ -909,7 +943,8 @@ func _physics_process(delta: float) -> void:
 	surface = MapDB.surface_at(map, truck.chassis.global_position.x)
 	for w in truck.wheels:
 		var sf := MapDB.surface_at(map, w.global_position.x)
-		w.physics_material_override.friction = Tyres.friction(sf, tyre, tyre_lvl, chains_on, env.wetness)
+		w.physics_material_override.friction = Tyres.friction(sf, tyre, tyre_lvl, chains_on, env.wetness) * Tyres.wear_grip(tyre_wear + _wear_trip)
+	_wear_trip += absf(truck.speed()) * delta / TruckSystems.PX_PER_KMH / 3600.0 * Tyres.wear_rate(surface)
 	for w in trailer.wheels:
 		var sf2 := MapDB.surface_at(map, w.global_position.x)
 		w.physics_material_override.friction = Tyres.friction(sf2, "mixto", 0, false, env.wetness)
@@ -1087,8 +1122,10 @@ func _process(delta: float) -> void:
 			p.position.y = h - (dash.cur_h() + (14.0 if p == guide_panel else 66.0)) - p.size.y
 	hud_vals["load"].text = "%d cajas" % n
 	hud_vals["deliv"].text = str(delivered)
-	hud_vals["lost"].text = str(lost)
-	hud_vals["lost"].add_theme_color_override("font_color", HudTheme.BAD if lost > 0 else HudTheme.INK)
+	# Estado de la carga (y las cajas perdidas, si las hay)
+	var lost_txt := ("  ·  %d perdida%s" % [lost, "" if lost == 1 else "s"]) if lost > 0 else ""
+	hud_vals["lost"].text = ("a granel" if cargo_sens <= 0.0 else "%d %%" % int(cargo_cond)) + lost_txt
+	hud_vals["lost"].add_theme_color_override("font_color", HudTheme.BAD if lost > 0 or cargo_cond < 75.0 else (HudTheme.WARN if cargo_cond < 90.0 else HudTheme.INK))
 	hud_vals["trailer"].text = "enganchado" if on else "SUELTO"
 	hud_vals["trailer"].add_theme_color_override("font_color", HudTheme.INK if on else HudTheme.WARN)
 	hud_vals["tilt"].text = "%d°" % int(absf(trailer.bed_tilt_deg()))
@@ -1280,7 +1317,7 @@ func _build_hud() -> void:
 	var hidden := Control.new()
 	hidden.visible = false
 	root.add_child(hidden)
-	for k in [["dist", "Recorrido"], ["load", "Carga"], ["deliv", "Entregadas"], ["lost", "Pérdidas"], ["trailer", "Remolque"], ["tilt", "Basculante"], ["surf", "Firme"], ["tyre", "Neumáticos"]]:
+	for k in [["dist", "Recorrido"], ["load", "Carga"], ["deliv", "Entregadas"], ["lost", "Estado"], ["trailer", "Remolque"], ["tilt", "Basculante"], ["surf", "Firme"], ["tyre", "Neumáticos"]]:
 		hud_vals[k[0]] = HudTheme.label("", 14, HudTheme.INK, HudTheme.FONT_SEMI)
 		if k[0] in ["load", "lost", "surf", "tyre"]:
 			grid.add_child(HudTheme.label(k[1], 13, HudTheme.INK_DIM))
@@ -1631,7 +1668,7 @@ func _autopilot(delta: float) -> Array:
 			if ap_timer > 3.0:
 				ap_state = "done"
 				if test_log:
-					print("AUTOPILOT FIN t=%.1f entregadas=%d perdidas=%d bajos=%.0f%% motor=%.0f embrague=%.0f frenos=%.0f dif=%.0f gasoil=%.0f/%.0f multas=%d (%d) repostado=%.0fL tacografo=%.0f" % [sim_time, delivered, lost, sys.dmg_chassis, sys.dmg_engine, sys.dmg_clutch, sys.dmg_brakes, sys.dmg_diff, sys.fuel, sys.fuel_max, rules.fines_total, rules.fines.size(), rules.fuel_litres, sys.drive_min])
+					print("AUTOPILOT FIN t=%.1f entregadas=%d perdidas=%d bajos=%.0f%% motor=%.0f embrague=%.0f frenos=%.0f dif=%.0f gasoil=%.0f/%.0f multas=%d (%d) repostado=%.0fL tacografo=%.0f carga=%.0f%% golpe_max=%.0f desgaste=%.2f" % [sim_time, delivered, lost, sys.dmg_chassis, sys.dmg_engine, sys.dmg_clutch, sys.dmg_brakes, sys.dmg_diff, sys.fuel, sys.fuel_max, rules.fines_total, rules.fines.size(), rules.fuel_litres, sys.drive_min, cargo_cond, _shock_max, _wear_trip])
 					for f in rules.fines:
 						print("  MULTA ", f.amount, " ", f.reason)
 					get_tree().quit()
@@ -1676,6 +1713,10 @@ func _setup_job() -> void:
 			var ci2 := JobBoard.cargo_info(a.substr(13))
 			trailer_kind = ci2.trailer
 			cargo_art = int(ci2.art)
+	cargo_sens = JobBoard.cargo_sens(str(job.get("cargo", "")), trailer_kind, bool(job.get("fragile", false)))
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--carga-tipo="):
+			cargo_sens = JobBoard.cargo_sens(a.substr(13), trailer_kind, false)
 	var length: float = map.get("length", 10200.0)
 	# Ruta procedimental: cada encargo trae su semilla (la misma semilla = la misma ruta)
 	var seed_v := int(job.get("seed", MapDB.seed_for(map)))
@@ -1705,6 +1746,7 @@ func _setup_tyres(args: PackedStringArray) -> void:
 		var ts := Game.active_tyres()
 		tyre = ts.fit
 		chains_owned = ts.chains
+		tyre_wear = Game.tyre_wear(Game.data.active)
 	else:
 		tyre = map.get("tyre_rec", "carretera")
 		chains_owned = true
@@ -1764,6 +1806,8 @@ func _close_job(abandoned: bool) -> void:
 		"delivered": delivered, "lost": lost, "total": int(job.crates), "seconds": job_time,
 		"damage": _job_damage(), "km": (truck.chassis.global_position.x - start_x) / PX_PER_M / 1000.0 * 10.0,
 		"abandoned": abandoned, "trip": rules.trip_summary(), "state": truck_state(),
+		"cargo": cargo_cond, "tyre_wear": _wear_trip,
+		"route_km": (truck.chassis.global_position.x - start_x) / TruckSystems.PX_PER_KMH / 3600.0,
 	}
 	var out := Game.finish_job(res)
 	if abandoned:
